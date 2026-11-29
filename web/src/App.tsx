@@ -150,6 +150,7 @@ const DEFAULT_SETTINGS: UserSettings = {
     { id: 'local', name: '站内', key: 's', url: '', color: '#6366f1', icon: 'brand:local' },
   ],
   activeEngineId: 'google',
+  defaultEngineId: 'google',
 };
 
 function mergeUserSettings(raw?: Partial<UserSettings> | Partial<PublicConfig>): UserSettings {
@@ -176,6 +177,18 @@ function mergeUserSettings(raw?: Partial<UserSettings> | Partial<PublicConfig>):
       : DEFAULT_SETTINGS.glassBlur;
 
   const themeMode = s.themeMode || s.glassTheme || DEFAULT_SETTINGS.themeMode;
+  const resolvedEngines = s.engines?.length
+    ? s.engines.map((e) => ({ ...e, icon: e.icon || '' }))
+    : DEFAULT_SETTINGS.engines;
+  const fallbackEngineId = resolvedEngines[0]?.id || 'google';
+  const rawDefaultEngineId = s.defaultEngineId || s.activeEngineId || fallbackEngineId;
+  const resolvedDefaultEngineId = resolvedEngines.some((e) => e.id === rawDefaultEngineId)
+    ? rawDefaultEngineId
+    : fallbackEngineId;
+  const resolvedActiveEngineId =
+    s.activeEngineId && resolvedEngines.some((e) => e.id === s.activeEngineId)
+      ? s.activeEngineId
+      : resolvedDefaultEngineId;
 
   return {
     ...DEFAULT_SETTINGS,
@@ -228,9 +241,9 @@ function mergeUserSettings(raw?: Partial<UserSettings> | Partial<PublicConfig>):
       ...DEFAULT_SETTINGS.cardlessItems,
       ...(s.cardlessItems || {}),
     },
-    engines: s.engines?.length
-      ? s.engines.map((e) => ({ ...e, icon: e.icon || '' }))
-      : DEFAULT_SETTINGS.engines,
+    engines: resolvedEngines,
+    activeEngineId: resolvedActiveEngineId,
+    defaultEngineId: resolvedDefaultEngineId,
   };
 }
 
@@ -429,7 +442,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workspaceReady, animationsEnabled]);
 
-  const appVersion = auth?.version || publicCfg?.version || '0.2.1';
+  const appVersion = auth?.version || publicCfg?.version || '0.2.2';
 
   const clearNotifTimer = useCallback((id: string) => {
     const t = notifTimersRef.current.get(id);
@@ -2025,7 +2038,6 @@ export function App() {
                 id={`item-${rw.key}`}
                 data-elevated={isElevatedSearch ? 'true' : undefined}
                 onPointerDown={(e) => startDragItem(rw.key, e)}
-                style={isElevatedSearch ? { zIndex: 45 } : undefined}
                 className={`canvas-item ${rw.key === 'clock' ? 'text-center ' : ''}${
                   draggingId === rw.key ? 'is-dragging' : ''
                 }`}

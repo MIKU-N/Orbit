@@ -182,6 +182,7 @@ export interface UserSettings {
   layout: FreeLayoutMap | null;
   engines: SearchEngine[];
   activeEngineId: string;
+  defaultEngineId?: string;
 }
 
 export interface PublicConfig {
@@ -209,6 +210,7 @@ export interface PublicConfig {
   searchIconOnly?: boolean;
   engines?: SearchEngine[];
   activeEngineId?: string;
+  defaultEngineId?: string;
   weatherConfig?: WeatherConfig;
   weatherCity?: string;
   weatherLabel?: string;

@@ -424,7 +424,7 @@ export function BookmarkDock({
                   {selectMode ? (
                     !bm.shared && (
                       <span
-                        className="absolute top-1.5 left-1.5 w-4 h-4 rounded-full flex items-center justify-center border transition-colors"
+                        className="absolute top-1.5 left-1.5 z-[3] w-4 h-4 rounded-full flex items-center justify-center border transition-colors"
                         style={{
                           background: isSelected ? 'var(--brand-solid)' : 'rgba(0,0,0,0.35)',
                           borderColor: isSelected ? 'var(--brand-solid)' : 'rgba(255,255,255,0.45)',
@@ -436,7 +436,7 @@ export function BookmarkDock({
                     )
                   ) : bm.shared ? (
                     <span
-                      className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded text-[10px]"
+                      className="absolute top-1.5 right-1.5 z-[3] px-1.5 py-0.5 rounded text-[10px]"
                       style={{ background: 'var(--pill-bg)', color: 'var(--brand)' }}
                     >
                       共享
@@ -448,7 +448,7 @@ export function BookmarkDock({
                         e.stopPropagation();
                         onEditBookmark(bm);
                       }}
-                      className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 p-1 rounded-md orbit-hover transition-opacity"
+                      className="absolute top-1.5 right-1.5 z-[3] opacity-0 group-hover:opacity-100 p-1 rounded-md orbit-hover transition-opacity"
                       title="编辑"
                     >
                       <Pencil className="w-3 h-3" />
@@ -547,7 +547,7 @@ export function BookmarkDock({
                       e.stopPropagation();
                       onEditBookmark(bm);
                     }}
-                    className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg orbit-hover transition-opacity shrink-0"
+                    className="relative z-[3] opacity-0 group-hover:opacity-100 p-1.5 rounded-lg orbit-hover transition-opacity shrink-0"
                     title="编辑"
                   >
                     <Pencil className="w-3.5 h-3.5" />

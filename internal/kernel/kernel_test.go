@@ -1031,3 +1031,137 @@ func TestTargetedWSNotifications(t *testing.T) {
 		t.Fatalf("sender PeerA should not receive files_updated frame, got %+v", fEvA)
 	}
 }
+
+func TestBuiltinFontLocalCacheAndDefaultSearchEngine(t *testing.T) {
+	k, h := newTestKernel(t, 10)
+
+	// Setup admin user & set defaultEngineId in settings
+	rr := doJSONReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup got %d: %s", rr.Code, rr.Body.String())
+	}
+	cookies := rr.Result().Cookies()
+
+	rr = doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"allowGuest":      true,
+		"defaultEngineId": "bing",
+		"activeEngineId":  "bing",
+		"engines": []map[string]any{
+			{"id": "google", "name": "Google", "key": "g", "url": "https://www.google.com/search?q={q}", "color": "#4285f4"},
+			{"id": "bing", "name": "Bing", "key": "b", "url": "https://www.bing.com/search?q={q}", "color": "#00a4ef"},
+			{"id": "local", "name": "站内", "key": "s", "url": "", "color": "#818cf8"},
+		},
+	}, cookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("put settings got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Public config exposes defaultEngineId
+	rr = doJSONReq(t, h, http.MethodGet, "/api/public/config", nil, nil, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("public config got %d", rr.Code)
+	}
+	var pubCfg map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &pubCfg); err != nil {
+		t.Fatalf("unmarshal public config: %v", err)
+	}
+	if pubCfg["defaultEngineId"] != "bing" {
+		t.Fatalf("expected public defaultEngineId=bing, got %v", pubCfg["defaultEngineId"])
+	}
+
+	// Built-in font local cache proxy: mock upstream with failover
+	hits := 0
+	badMirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream down", http.StatusServiceUnavailable)
+	}))
+	defer badMirror.Close()
+
+	goodMirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch r.URL.Path {
+		case "/misans@5.0.0/lib/Normal/MiSans-Regular.min.css":
+			w.Header().Set("Content-Type", "text/css")
+			_, _ = w.Write([]byte(`@font-face{font-family:MiSans;src:url('MiSans-Regular.0.woff2') format('woff2');}`))
+		case "/misans@5.0.0/lib/Normal/MiSans-Regular.0.woff2":
+			w.Header().Set("Content-Type", "font/woff2")
+			_, _ = w.Write([]byte("wOF2dummyfontbytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer goodMirror.Close()
+
+	k.SetBuiltinFontMirrors([]string{badMirror.URL, goodMirror.URL})
+
+	// Reject disallowed package or traversal or extension
+	for _, badPath := range []string{
+		"/api/fonts/builtin/evil-pkg@1.0.0/font.css",
+		"/api/fonts/builtin/misans@5.0.0/%2e%2e/%2e%2e/secret.css",
+		"/api/fonts/builtin/misans@5.0.0/lib/Normal/index.js",
+	} {
+		req := httptest.NewRequest(http.MethodGet, badPath, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for %s, got %d", badPath, rec.Code)
+		}
+	}
+	reqDotDot := httptest.NewRequest(http.MethodGet, "/api/fonts/builtin/misans@5.0.0/../../secret.css", nil)
+	recDotDot := httptest.NewRecorder()
+	h.ServeHTTP(recDotDot, reqDotDot)
+	if recDotDot.Code == http.StatusOK {
+		t.Fatalf("expected non-200 for raw dotdot traversal, got %d", recDotDot.Code)
+	}
+
+	// First request fetches from failover mirror and caches on disk
+	req1 := httptest.NewRequest(http.MethodGet, "/api/fonts/builtin/misans@5.0.0/lib/Normal/MiSans-Regular.min.css", nil)
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("builtin font css got %d: %s", rec1.Code, rec1.Body.String())
+	}
+	if !strings.Contains(rec1.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("unexpected css content-type: %s", rec1.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec1.Body.String(), "font-family:MiSans") {
+		t.Fatalf("unexpected css body: %s", rec1.Body.String())
+	}
+
+	// Woff2 chunk also caches
+	req2 := httptest.NewRequest(http.MethodGet, "/api/fonts/builtin/misans@5.0.0/lib/Normal/MiSans-Regular.0.woff2", nil)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK || rec2.Header().Get("Content-Type") != "font/woff2" {
+		t.Fatalf("builtin font woff2 got %d ct=%s", rec2.Code, rec2.Header().Get("Content-Type"))
+	}
+	if hits != 2 {
+		t.Fatalf("expected 2 upstream hits, got %d", hits)
+	}
+
+	// Shut down upstream mirror: second request must still succeed purely from local disk cache
+	goodMirror.Close()
+	req3 := httptest.NewRequest(http.MethodGet, "/api/fonts/builtin/misans@5.0.0/lib/Normal/MiSans-Regular.min.css", nil)
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), "font-family:MiSans") {
+		t.Fatalf("expected local cached font css after upstream shutdown, got %d", rec3.Code)
+	}
+
+	// Official Plugin SDK endpoints
+	sdkCSSReq := httptest.NewRequest(http.MethodGet, "/api/sdk/orbit-plugin.css", nil)
+	sdkCSSRec := httptest.NewRecorder()
+	h.ServeHTTP(sdkCSSRec, sdkCSSReq)
+	if sdkCSSRec.Code != http.StatusOK || !strings.Contains(sdkCSSRec.Header().Get("Content-Type"), "text/css") || !strings.Contains(sdkCSSRec.Body.String(), ".orbit-motion-card") {
+		t.Fatalf("unexpected plugin sdk css response: %d ct=%s", sdkCSSRec.Code, sdkCSSRec.Header().Get("Content-Type"))
+	}
+
+	sdkJSReq := httptest.NewRequest(http.MethodGet, "/api/sdk/orbit-plugin.js", nil)
+	sdkJSRec := httptest.NewRecorder()
+	h.ServeHTTP(sdkJSRec, sdkJSReq)
+	if sdkJSRec.Code != http.StatusOK || !strings.Contains(sdkJSRec.Header().Get("Content-Type"), "application/javascript") || !strings.Contains(sdkJSRec.Body.String(), "OrbitPluginSDK") {
+		t.Fatalf("unexpected plugin sdk js response: %d ct=%s", sdkJSRec.Code, sdkJSRec.Header().Get("Content-Type"))
+	}
+}

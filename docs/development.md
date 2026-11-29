@@ -137,8 +137,15 @@ make build                        # 编译静态二进制 bin/orbit
 }
 ```
 
-- **`iframe` 桥接（`postMessage`）**：`orbit:ready`（获取 `orbit:theme` 变量与环境）、`orbit:resize`（`{ height }`）、`orbit:toast`（`{ msg, warn? }`）、`orbit:proxy`（`{ reqId, route, method?, query?, body? }`）、`orbit:kv:get|set|delete`。
-- **原生 `ESM`（`widget.mjs`）**：导出 `mount(el, ctx)`，可选返回清理函数或导出 `unmount(el)`；`ctx` 提供 `theme`、`cardless`、`vars`、`onThemeChange`、`zone`、`config`、`toast`、`proxy`、`kv`。
+- **官方统一插件 SDK（推荐直接引用，禁止插件自行重复实现追光/倾斜动画）**：
+  - `iframe` 插件直接在 `<head>` 中引入：
+    ```html
+    <link rel="stylesheet" href="/api/sdk/orbit-plugin.css" />
+    <script src="/api/sdk/orbit-plugin.js"></script>
+    ```
+    宿主 `ExternalWidgetHost` 自动接管外层卡片的 3D 微倾与圆形追光（跨 `iframe` 边界无缝同步，并实时跟随「全局动画效果」与「3D 追光动效」开关）；若插件内部包含子卡片，直接添加 `.orbit-motion-card` 类或调用 `OrbitPluginSDK.bindCard(el)` 即可复用与宿主完全一致的追光动效。`window.OrbitPluginSDK` 同时提供 `ready()`、`onTheme(cb)`、`proxy(route, opts)`、`kv.get/set/delete`、`toast(msg, warn)`、`observeHeight(el)`。
+  - **原生 `ESM`（`widget.mjs`）**：导出 `mount(el, ctx)`，可选返回清理函数或导出 `unmount(el)`；`ctx` 提供 `theme`、`cardless`、`animations`、`spotlight`、`vars`、`onThemeChange`、`motion.bindCard(el)`（为内部子卡片绑定与宿主统一的追光动效）、`zone`、`config`、`toast`、`proxy`、`kv`。
+  - **底层 `iframe` 桥接协议（`postMessage`）**：`orbit:ready`（获取 `orbit:theme` 变量与动效开关）、`orbit:pointer`（`{ action: 'move' | 'leave', x?, y? }`，由 `orbit-plugin.js` 自动上报）、`orbit:resize`（`{ height }`）、`orbit:toast`（`{ msg, warn? }`）、`orbit:proxy`（`{ reqId, route, method?, query?, body? }`）、`orbit:kv:get|set|delete`。
 
 > 可在 **设置 → 组件中心** 安装「示例组件」查看完整参考源码。
 

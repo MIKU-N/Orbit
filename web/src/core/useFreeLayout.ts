@@ -31,6 +31,27 @@ const ITEM_GAP = 14;
 const FOOTER_CLEARANCE = 14;
 const SNAP_ENTER = 8;
 const SNAP_RELEASE = 13;
+const BASE_WIDGET_Z = 10;
+
+/**
+ * Compacts widget z-indices into a bounded range (BASE_WIDGET_Z .. BASE_WIDGET_Z + N)
+ * so repeated free-layout drags never push cards above popovers or overlays.
+ */
+function normalizeLayoutZ(map: FreeLayoutMap, bringToFrontId?: string): number {
+  const keys = Object.keys(map);
+  keys.sort((a, b) => {
+    if (a === bringToFrontId) return 1;
+    if (b === bringToFrontId) return -1;
+    return (map[a]?.z || BASE_WIDGET_Z) - (map[b]?.z || BASE_WIDGET_Z);
+  });
+  let maxZ = BASE_WIDGET_Z;
+  keys.forEach((k, idx) => {
+    const z = BASE_WIDGET_Z + idx;
+    map[k] = { ...map[k], z };
+    maxZ = z;
+  });
+  return maxZ;
+}
 
 function measureChromeHeights(): { topBarH: number; footerH: number } {
   const topBarH = document.getElementById('topBar')?.offsetHeight || 52;
@@ -391,6 +412,9 @@ export function useFreeLayout({
       localLayoutRef.current = layoutMap;
     } else {
       layoutMap = { ...layoutMap };
+      if (Object.values(layoutMap).some((b) => (b?.z || 0) > 30)) {
+        zCounterRef.current = normalizeLayoutZ(layoutMap);
+      }
       localLayoutRef.current = layoutMap;
     }
 
@@ -582,9 +606,13 @@ export function useFreeLayout({
       };
     }
 
-    zCounterRef.current += 1;
-    layoutMap[id] = { ...layoutMap[id], z: zCounterRef.current };
-    el.style.zIndex = String(zCounterRef.current);
+    zCounterRef.current = normalizeLayoutZ(layoutMap, id);
+    for (const k of visibleKeys) {
+      const ke = document.getElementById(`item-${k}`);
+      if (ke && !ke.dataset.elevated && layoutMap[k]) {
+        ke.style.zIndex = String(layoutMap[k].z);
+      }
+    }
 
     const startX = e.clientX;
     const startY = e.clientY;

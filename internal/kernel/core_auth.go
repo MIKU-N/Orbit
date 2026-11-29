@@ -591,6 +591,7 @@ func (k *Kernel) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 		"showSeconds",
 		"searchIconOnly",
 		"activeEngineId",
+		"defaultEngineId",
 		"weatherConfig",
 		"weatherCity",
 		"weatherLabel",

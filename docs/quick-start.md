@@ -29,7 +29,7 @@ docker compose -f docker-compose.prod.yml up -d
 ## 4. 核心功能
 
 - **极简导航（Core）**：`LAN / Tailscale / WAN` 自动路由，卡片/图标双视图、拖拽排序与批量操作。
-- **统一搜索（Core）**：前缀切换引擎（`g `、`b `、`gh `、`bl `、`s `），支持站内书签/剪贴板/文件实时检索。
+- **统一搜索（Core）**：支持设置默认搜索引擎与前缀快捷切换（`g `、`b `、`gh `、`bl `、`s `），支持站内书签/剪贴板/文件实时检索。
 - **跨端剪贴板（Core）**：WebSocket 同步、`Ctrl+V` 截图、定向推送、取件码；默认保留 **200 条**（`ORBIT_MAX_CLIPS`），置顶条目默认置顶且不参与上限/过期清理（滚动上限 = 总上限 - 置顶数）。
   ```bash
   curl -X POST https://orbit.example.com/api/clips \

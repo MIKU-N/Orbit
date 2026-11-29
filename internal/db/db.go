@@ -106,7 +106,8 @@ const DefaultSettingsJSON = `{
     { "id": "bilibili", "name": "Bilibili", "key": "bl", "url": "https://search.bilibili.com/all?keyword={q}", "color": "#fb7299", "icon": "brand:bilibili" },
     { "id": "local", "name": "站内", "key": "s", "url": "", "color": "#818cf8", "icon": "brand:local" }
   ],
-  "activeEngineId": "google"
+  "activeEngineId": "google",
+  "defaultEngineId": "google"
 }`
 
 // Open initializes SQLite with WAL mode and runs schema migrations.

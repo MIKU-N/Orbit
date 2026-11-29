@@ -18,8 +18,14 @@ import {
   User,
 } from 'lucide-react';
 
-export { MotionCard } from './components/MotionCard';
+export { MotionCard, type MotionCardHandle } from './components/MotionCard';
 export { WidgetSurface } from './components/WidgetSurface';
+export {
+  applyCardPointerClient,
+  applyCardPointerLocal,
+  bindMotionCardElement,
+  clearCardPointer,
+} from './motion';
 export { CenteredModal } from './components/CenteredModal';
 export { OrbitSelect, type OrbitSelectOption } from './components/OrbitSelect';
 export { BrandIconSvg, isBrandIconValue, resolveDefaultBrandIcon } from './components/BrandIcons';

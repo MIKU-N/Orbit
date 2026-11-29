@@ -353,6 +353,8 @@ func (k *Kernel) Routes() http.Handler {
 
 	// Public & Guest Whitelisted Routes
 	mux.HandleFunc("GET /api/public/config", k.handlePublicConfig)
+	mux.HandleFunc("GET /api/sdk/orbit-plugin.css", k.handlePluginSDKCSS)
+	mux.HandleFunc("GET /api/sdk/orbit-plugin.js", k.handlePluginSDKJS)
 
 	// Auth & Sub-account Share Control
 	mux.HandleFunc("GET /api/auth/status", k.handleAuthStatus)
@@ -381,6 +383,7 @@ func (k *Kernel) Routes() http.Handler {
 	mux.HandleFunc("POST /api/fonts/upload", k.RequireAuth(k.handleFontUpload))
 	mux.HandleFunc("GET /api/fonts/custom/{name}", k.handleServeCustomFont)
 	mux.HandleFunc("DELETE /api/fonts/custom/{name}", k.RequireAuth(k.handleDeleteCustomFont))
+	mux.HandleFunc("GET /api/fonts/builtin/{path...}", k.handleServeBuiltinFont)
 	mux.HandleFunc("POST /api/icons/upload", k.RequireAuth(k.handleIconUpload))
 	mux.HandleFunc("POST /api/icons/fetch", k.RequireAuth(k.handleIconFetch))
 	mux.HandleFunc("GET /api/icons/custom/{name}", k.handleServeCustomIcon)

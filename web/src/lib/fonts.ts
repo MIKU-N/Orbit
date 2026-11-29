@@ -7,12 +7,15 @@ export interface BuiltinFont {
   desc: string;
   sample: string;
   family: string;
-  /** Relative npm package CSS paths loaded only when an external CDN is explicitly enabled. */
+  /** Relative npm package CSS paths served from local cache (/api/fonts/builtin) or configured CDN. */
   npmCssPaths: string[];
 }
 
 export const SYSTEM_FALLBACK_FAMILY =
   "system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif";
+
+const BUILTIN_FONT_LOCAL_BASE = '/api/fonts/builtin';
+const BUILTIN_FONT_FALLBACK_CDN = 'https://fastly.jsdelivr.net/npm';
 
 export const BUILTIN_FONTS: BuiltinFont[] = [
   {
@@ -26,7 +29,7 @@ export const BUILTIN_FONTS: BuiltinFont[] = [
   {
     id: 'noto-sans',
     name: '思源黑体',
-    desc: '现代中文无衬线（可选 CDN）',
+    desc: '开源现代中文无衬线',
     sample: 'Orbit 星轨 12:45',
     family: `'Noto Sans SC', 'Inter', ${SYSTEM_FALLBACK_FAMILY}`,
     npmCssPaths: [
@@ -71,12 +74,21 @@ export const BUILTIN_FONTS: BuiltinFont[] = [
   },
 ];
 
-function syncBuiltinFontLinks(urls: string[]) {
+interface BuiltinFontLinkEntry {
+  primary: string;
+  fallback: string;
+}
+
+function isExternalUrl(url: string): boolean {
+  return url.startsWith('http://') || url.startsWith('https://');
+}
+
+function syncBuiltinFontLinks(entries: BuiltinFontLinkEntry[]) {
   const existing = Array.from(
     document.querySelectorAll<HTMLLinkElement>('link[data-orbit-builtin-font="1"]'),
   );
   const existingHrefs = new Set(existing.map((el) => el.getAttribute('data-href') || ''));
-  const targetSet = new Set(urls);
+  const targetSet = new Set(entries.map((e) => e.primary));
 
   for (const el of existing) {
     const href = el.getAttribute('data-href') || '';
@@ -85,14 +97,28 @@ function syncBuiltinFontLinks(urls: string[]) {
     }
   }
 
-  for (const href of urls) {
-    if (!href || existingHrefs.has(href)) continue;
+  for (const entry of entries) {
+    if (!entry.primary || existingHrefs.has(entry.primary)) continue;
     const link = document.createElement('link');
     link.rel = 'stylesheet';
-    link.href = href;
-    link.crossOrigin = 'anonymous';
+    link.href = entry.primary;
+    if (isExternalUrl(entry.primary)) {
+      link.crossOrigin = 'anonymous';
+    }
     link.setAttribute('data-orbit-builtin-font', '1');
-    link.setAttribute('data-href', href);
+    link.setAttribute('data-href', entry.primary);
+    if (entry.fallback && entry.fallback !== entry.primary) {
+      link.onerror = () => {
+        if (link.getAttribute('data-fallback-used') === '1') return;
+        link.setAttribute('data-fallback-used', '1');
+        if (isExternalUrl(entry.fallback)) {
+          link.crossOrigin = 'anonymous';
+        } else {
+          link.removeAttribute('crossorigin');
+        }
+        link.href = entry.fallback;
+      };
+    }
     document.head.appendChild(link);
   }
 }
@@ -130,9 +156,22 @@ function upsertStyleTag(id: string, cssText?: string) {
   document.head.appendChild(style);
 }
 
-function buildFontUrls(paths: string[], cdnBase: string): string[] {
-  if (!cdnBase || paths.length === 0) return [];
-  return paths.map((p) => `${cdnBase}/${p.replace(/^\/+/, '')}`);
+function buildFontEntries(paths: string[], cdnBase: string): BuiltinFontLinkEntry[] {
+  if (paths.length === 0) return [];
+  return paths.map((p) => {
+    const clean = p.replace(/^\/+/, '');
+    const localUrl = `${BUILTIN_FONT_LOCAL_BASE}/${clean}`;
+    if (cdnBase) {
+      return {
+        primary: `${cdnBase}/${clean}`,
+        fallback: localUrl,
+      };
+    }
+    return {
+      primary: localUrl,
+      fallback: `${BUILTIN_FONT_FALLBACK_CDN}/${clean}`,
+    };
+  });
 }
 
 export function applyGlobalFont(config?: FontConfig, cdnConfig?: ResourceCdnConfig) {
@@ -142,7 +181,7 @@ export function applyGlobalFont(config?: FontConfig, cdnConfig?: ResourceCdnConf
   const custom = config?.customFonts?.find((f) => f.id === activeId);
 
   if (custom) {
-    // Never inject external builtin font CDNs when a local/custom font is selected
+    // Never inject builtin font stylesheets when a local/custom font is selected
     syncBuiltinFontLinks([]);
     if (custom.kind === 'css') {
       upsertStylesheetLink('orbit-font-custom-css', custom.url);
@@ -167,6 +206,6 @@ export function applyGlobalFont(config?: FontConfig, cdnConfig?: ResourceCdnConf
   upsertStylesheetLink('orbit-font-custom-css');
   upsertStyleTag('orbit-font-custom-face');
   const chosen = builtin || BUILTIN_FONTS[0];
-  syncBuiltinFontLinks(buildFontUrls(chosen.npmCssPaths, cdnBase));
+  syncBuiltinFontLinks(buildFontEntries(chosen.npmCssPaths, cdnBase));
   document.documentElement.style.setProperty('--orbit-font', chosen.family);
 }

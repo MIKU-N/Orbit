@@ -26,8 +26,8 @@ import type {
 const SAMPLE_PING_MANIFEST: PluginManifest = {
   id: 'community.homelab-ping',
   name: '星轨探测 · 样式示例',
-  version: '2.0.0',
-  description: '官方示例扩展：集成内网代理探测、延迟曲线、KV 备注标签与 Orbit 全局样式画廊（昼夜/圆角/字体/无卡片全联动）。',
+  version: '2.1.0',
+  description: '官方示例扩展：直接引用 Orbit 官方插件 SDK（/api/sdk/orbit-plugin.{css,js}），集成内网代理探测、KV 持久化与昼夜/圆角/字体/追光动效全联动。',
   icon: 'activity',
   tier: 'community',
   source: 'external',
@@ -83,81 +83,18 @@ const SAMPLE_PING_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="color-scheme" content="dark light" />
+<link rel="stylesheet" href="/api/sdk/orbit-plugin.css" />
+<script src="/api/sdk/orbit-plugin.js"></script>
 <style>
-  *, *::before, *::after { box-sizing: border-box; }
-  :root {
-    color-scheme: dark light;
-    --ink: #f8fafc;
-    --ink-muted: rgba(241, 245, 249, 0.68);
-    --ink-subtle: rgba(241, 245, 249, 0.44);
-    --hero-ink: #ffffff;
-    --hero-ink-muted: rgba(255, 255, 255, 0.84);
-    --hero-shadow: 0 2px 14px rgba(0, 0, 0, 0.42);
-    --pill-bg: rgba(255, 255, 255, 0.085);
-    --pill-hover: rgba(255, 255, 255, 0.16);
-    --hover-bg: rgba(255, 255, 255, 0.1);
-    --input-bg: rgba(255, 255, 255, 0.085);
-    --code-bg: rgba(0, 0, 0, 0.28);
-    --track-bg: rgba(255, 255, 255, 0.14);
-    --glass-border: rgba(255, 255, 255, 0.16);
-    --glass-border-hover: rgba(255, 255, 255, 0.34);
-    --brand: #818cf8;
-    --brand-solid: #6366f1;
-    --ok: #34d399;
-    --warn: #fbbf24;
-    --danger: #f87171;
-  }
-  :root[data-theme="dark"] {
-    color-scheme: dark;
-  }
-  :root[data-theme="light"] {
-    color-scheme: light;
-    --ink: #0f172a;
-    --ink-muted: rgba(15, 23, 42, 0.65);
-    --ink-subtle: rgba(15, 23, 42, 0.45);
-    --pill-bg: rgba(15, 23, 42, 0.055);
-    --pill-hover: rgba(15, 23, 42, 0.11);
-    --hover-bg: rgba(15, 23, 42, 0.075);
-    --input-bg: rgba(255, 255, 255, 0.56);
-    --code-bg: rgba(15, 23, 42, 0.065);
-    --track-bg: rgba(15, 23, 42, 0.12);
-    --glass-border: rgba(15, 23, 42, 0.11);
-    --glass-border-hover: rgba(15, 23, 42, 0.24);
-    --brand: #4f46e5;
-    --brand-solid: #4f46e5;
-    --ok: #059669;
-    --warn: #d97706;
-    --danger: #dc2626;
-  }
-  html, body {
-    margin: 0; padding: 0; background: transparent;
-    color: var(--ink, #f8fafc);
-    font-family: var(--orbit-font, system-ui, -apple-system, sans-serif);
-    font-size: 12px;
-    line-height: 1.45;
-    -webkit-font-smoothing: antialiased;
-    overflow: hidden;
-    transition: color 260ms ease;
-  }
-  :root[data-cardless="true"] body {
-    color: var(--hero-ink, #ffffff);
-    text-shadow: var(--hero-shadow, 0 2px 14px rgba(0,0,0,0.42));
-  }
-  .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, var(--orbit-font, monospace); }
-  .muted { color: var(--ink-muted, rgba(241,245,249,0.68)); }
-  .subtle { color: var(--ink-subtle, rgba(241,245,249,0.44)); }
-  :root[data-cardless="true"] .muted,
-  :root[data-cardless="true"] .subtle { color: var(--hero-ink-muted, rgba(255,255,255,0.84)); }
-
   .wrap { display: flex; flex-direction: column; gap: 10px; padding-bottom: 2px; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .row-wrap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
   /* Surface containers synced with global radius & glass tokens */
   .panel {
-    background: var(--pill-bg, rgba(255,255,255,0.085));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
-    border-radius: var(--radius-lg, 12px);
+    background: var(--pill-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg);
     padding: 10px 11px;
     transition: background-color 260ms ease, border-color 220ms ease, border-radius 220ms ease;
   }
@@ -167,23 +104,23 @@ const SAMPLE_PING_HTML = `<!doctype html>
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
   }
-  .panel:hover { border-color: var(--glass-border-hover, rgba(255,255,255,0.32)); }
+  .panel:hover { border-color: var(--glass-border-hover); }
 
   /* Segmented Tabs */
   .tabs {
     display: inline-flex;
     padding: 2px;
     gap: 2px;
-    border-radius: var(--radius-sm, 8px);
-    background: var(--pill-bg, rgba(255,255,255,0.085));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
+    border-radius: var(--radius-sm);
+    background: var(--pill-bg);
+    border: 1px solid var(--glass-border);
   }
   .tab {
     border: 0;
     background: transparent;
-    color: var(--ink-muted, rgba(241,245,249,0.7));
+    color: var(--ink-muted);
     padding: 4px 10px;
-    border-radius: max(4px, calc(var(--radius-sm, 8px) - 2px));
+    border-radius: max(4px, calc(var(--radius-sm) - 2px));
     font-size: 11px;
     line-height: 1.2;
     font-weight: 500;
@@ -193,9 +130,9 @@ const SAMPLE_PING_HTML = `<!doctype html>
     cursor: pointer;
     transition: background-color 180ms ease, color 180ms ease, transform 120ms ease;
   }
-  .tab:hover { color: var(--ink, #f8fafc); }
+  .tab:hover { background: var(--hover-bg); color: var(--ink); }
   .tab.active {
-    background: var(--brand-solid, #6366f1);
+    background: var(--brand-solid);
     color: #ffffff;
     box-shadow: 0 2px 8px rgba(99, 102, 241, 0.32);
   }
@@ -208,25 +145,25 @@ const SAMPLE_PING_HTML = `<!doctype html>
     font-size: 10.5px;
     line-height: 1.15;
     font-weight: 500;
-    color: var(--ink, #f8fafc);
-    background: var(--pill-bg, rgba(255,255,255,0.085));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
+    color: var(--ink);
+    background: var(--pill-bg);
+    border: 1px solid var(--glass-border);
     transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease;
   }
-  .badge.brand { background: color-mix(in srgb, var(--brand-solid, #6366f1) 18%, transparent); border-color: color-mix(in srgb, var(--brand, #818cf8) 42%, transparent); color: var(--brand, #818cf8); }
-  .badge.ok { background: color-mix(in srgb, var(--ok, #34d399) 16%, transparent); border-color: color-mix(in srgb, var(--ok, #34d399) 40%, transparent); color: var(--ok, #34d399); }
-  .badge.warn { background: color-mix(in srgb, var(--warn, #fbbf24) 16%, transparent); border-color: color-mix(in srgb, var(--warn, #fbbf24) 40%, transparent); color: var(--warn, #fbbf24); }
-  .badge.danger { background: color-mix(in srgb, var(--danger, #f87171) 16%, transparent); border-color: color-mix(in srgb, var(--danger, #f87171) 40%, transparent); color: var(--danger, #f87171); }
+  .badge.brand { background: color-mix(in srgb, var(--brand-solid) 18%, transparent); border-color: color-mix(in srgb, var(--brand) 42%, transparent); color: var(--brand); }
+  .badge.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); border-color: color-mix(in srgb, var(--ok) 40%, transparent); color: var(--ok); }
+  .badge.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: color-mix(in srgb, var(--warn) 40%, transparent); color: var(--warn); }
+  .badge.danger { background: color-mix(in srgb, var(--danger) 16%, transparent); border-color: color-mix(in srgb, var(--danger) 40%, transparent); color: var(--danger); }
 
-  .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ink-subtle, #94a3b8); flex-shrink: 0; position: relative; }
-  .dot.ok { background: var(--ok, #34d399); box-shadow: 0 0 8px color-mix(in srgb, var(--ok, #34d399) 70%, transparent); }
+  .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--ink-subtle); flex-shrink: 0; position: relative; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 70%, transparent); }
   .dot.ok::after {
     content: ''; position: absolute; inset: -3px; border-radius: 999px;
-    border: 1.5px solid var(--ok, #34d399); opacity: 0;
+    border: 1.5px solid var(--ok); opacity: 0;
     animation: ping 2s cubic-bezier(0,0,0.2,1) infinite;
   }
-  .dot.busy { background: var(--brand, #818cf8); animation: pulse 1s ease-in-out infinite; }
-  .dot.err { background: var(--danger, #f87171); }
+  .dot.busy { background: var(--brand); animation: pulse 1s ease-in-out infinite; }
+  .dot.err { background: var(--danger); }
   @keyframes ping { 0% { transform: scale(0.8); opacity: 0.7; } 80%, 100% { transform: scale(2.1); opacity: 0; } }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -234,9 +171,9 @@ const SAMPLE_PING_HTML = `<!doctype html>
   /* KPI Grid */
   .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .kpi {
-    background: var(--code-bg, rgba(0,0,0,0.22));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.12));
-    border-radius: var(--radius-sm, 8px);
+    background: var(--code-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-sm);
     padding: 7px 8px;
     display: flex; flex-direction: column; gap: 2px;
     transition: border-color 180ms ease, background-color 260ms ease;
@@ -247,20 +184,20 @@ const SAMPLE_PING_HTML = `<!doctype html>
   /* Progress track */
   .track {
     height: 6px; width: 100%; border-radius: 999px; overflow: hidden;
-    background: var(--track-bg, rgba(255,255,255,0.14));
+    background: var(--track-bg);
   }
   .bar {
     height: 100%; border-radius: 999px;
-    background: linear-gradient(90deg, var(--brand-solid, #6366f1), var(--ok, #34d399));
+    background: linear-gradient(90deg, var(--brand-solid), var(--ok));
     transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* Sparkline */
   .spark-box {
     height: 44px; width: 100%;
-    border-radius: var(--radius-sm, 8px);
-    background: var(--code-bg, rgba(0,0,0,0.22));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.12));
+    border-radius: var(--radius-sm);
+    background: var(--code-bg);
+    border: 1px solid var(--glass-border);
     padding: 4px 6px;
     display: flex; align-items: center;
   }
@@ -269,7 +206,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
   /* Buttons */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    border-radius: var(--radius-sm, 8px);
+    border-radius: var(--radius-sm);
     padding: 6px 11px;
     font-size: 11.5px;
     line-height: 1.2;
@@ -280,25 +217,25 @@ const SAMPLE_PING_HTML = `<!doctype html>
   }
   .btn:active { transform: scale(0.96); }
   .btn-primary {
-    background: var(--brand-solid, #6366f1); color: #ffffff;
-    box-shadow: 0 3px 12px color-mix(in srgb, var(--brand-solid, #6366f1) 36%, transparent);
+    background: var(--brand-solid); color: #ffffff;
+    box-shadow: 0 3px 12px color-mix(in srgb, var(--brand-solid) 36%, transparent);
   }
   .btn-primary:hover { filter: brightness(1.08); }
   .btn-secondary {
-    background: var(--pill-hover, rgba(255,255,255,0.15));
-    color: var(--ink, #f8fafc);
-    border-color: var(--glass-border, rgba(255,255,255,0.16));
+    background: var(--pill-hover);
+    color: var(--ink);
+    border-color: var(--glass-border);
   }
-  .btn-secondary:hover { border-color: var(--glass-border-hover, rgba(255,255,255,0.34)); }
+  .btn-secondary:hover { background: var(--hover-bg); border-color: var(--glass-border-hover); }
   .btn-ghost {
-    background: transparent; color: var(--ink-muted, rgba(241,245,249,0.72));
-    border-color: var(--glass-border, rgba(255,255,255,0.16));
+    background: transparent; color: var(--ink-muted);
+    border-color: var(--glass-border);
   }
-  .btn-ghost:hover { background: var(--hover-bg, rgba(255,255,255,0.1)); color: var(--ink, #f8fafc); }
+  .btn-ghost:hover { background: var(--hover-bg); color: var(--ink); }
   .btn-danger {
-    background: color-mix(in srgb, var(--danger, #f87171) 16%, transparent);
-    color: var(--danger, #f87171);
-    border-color: color-mix(in srgb, var(--danger, #f87171) 38%, transparent);
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 38%, transparent);
   }
   .btn-sm { padding: 4px 8px; font-size: 11px; }
 
@@ -306,26 +243,26 @@ const SAMPLE_PING_HTML = `<!doctype html>
   input[type="text"] {
     flex: 1; min-width: 0;
     height: 30px;
-    background: var(--input-bg, var(--pill-bg, rgba(255,255,255,0.08)));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
-    border-radius: var(--radius-sm, 8px);
+    background: var(--input-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-sm);
     padding: 0 9px;
-    color: var(--ink, #f8fafc);
+    color: var(--ink);
     font-size: 11.5px;
     outline: none;
     transition: border-color 150ms ease, box-shadow 150ms ease, background-color 220ms ease;
   }
-  input[type="text"]::placeholder { color: var(--ink-subtle, rgba(241,245,249,0.44)); }
+  input[type="text"]::placeholder { color: var(--ink-subtle); }
   input[type="text"]:focus {
-    border-color: var(--brand, #818cf8);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-solid, #6366f1) 25%, transparent);
+    border-color: var(--brand);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-solid) 25%, transparent);
   }
 
   .chip {
     display: inline-flex; align-items: center; justify-content: center;
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
-    background: var(--pill-bg, rgba(255,255,255,0.08));
-    color: var(--ink-muted, rgba(241,245,249,0.72));
+    border: 1px solid var(--glass-border);
+    background: var(--pill-bg);
+    color: var(--ink-muted);
     border-radius: 999px;
     padding: 3px 8px;
     font-size: 10.5px;
@@ -333,18 +270,18 @@ const SAMPLE_PING_HTML = `<!doctype html>
     cursor: pointer;
     transition: all 160ms ease;
   }
-  .chip:hover { border-color: var(--glass-border-hover, rgba(255,255,255,0.34)); color: var(--ink, #f8fafc); }
+  .chip:hover { background: var(--hover-bg); border-color: var(--glass-border-hover); color: var(--ink); }
   .chip.active {
-    background: color-mix(in srgb, var(--brand-solid, #6366f1) 24%, transparent);
-    border-color: var(--brand, #818cf8);
-    color: var(--brand, #818cf8);
+    background: color-mix(in srgb, var(--brand-solid) 24%, transparent);
+    border-color: var(--brand);
+    color: var(--brand);
     font-weight: 600;
   }
 
   /* Orbit-style Switch */
   .switch {
     position: relative; width: 30px; height: 17px; border-radius: 999px; border: 0;
-    background: var(--track-bg, rgba(255,255,255,0.18));
+    background: var(--track-bg);
     cursor: pointer; padding: 0; transition: background-color 200ms ease;
     flex-shrink: 0;
   }
@@ -354,40 +291,40 @@ const SAMPLE_PING_HTML = `<!doctype html>
     box-shadow: 0 1px 4px rgba(0,0,0,0.32);
     transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
   }
-  .switch[aria-checked="true"] { background: var(--brand-solid, #6366f1); }
+  .switch[aria-checked="true"] { background: var(--brand-solid); }
   .switch[aria-checked="true"]::after { transform: translateX(13px); }
 
   /* Style Showcase helpers */
   .swatch-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
   .swatch {
     display: flex; flex-direction: column; align-items: center; gap: 4px;
-    padding: 6px 4px; border-radius: var(--radius-sm, 8px);
-    background: var(--code-bg, rgba(0,0,0,0.22));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.12));
+    padding: 6px 4px; border-radius: var(--radius-sm);
+    background: var(--code-bg);
+    border: 1px solid var(--glass-border);
   }
   .swatch-dot { width: 20px; height: 20px; border-radius: 999px; box-shadow: inset 0 1px 2px rgba(255,255,255,0.35), 0 2px 6px rgba(0,0,0,0.25); }
   .radius-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .radius-box {
     padding: 7px 6px; text-align: center;
-    background: var(--pill-bg, rgba(255,255,255,0.08));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
+    background: var(--pill-bg);
+    border: 1px solid var(--glass-border);
   }
   .kbd {
     display: inline-flex; align-items: center; justify-content: center;
     padding: 2px 6px; font-size: 10.5px; line-height: 1.15;
-    border-radius: max(4px, calc(var(--radius-sm, 8px) * 0.75));
-    background: var(--code-bg, rgba(0,0,0,0.24));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
-    color: var(--ink-muted, rgba(241,245,249,0.72));
+    border-radius: max(4px, calc(var(--radius-sm) * 0.75));
+    background: var(--code-bg);
+    border: 1px solid var(--glass-border);
+    color: var(--ink-muted);
   }
   .code-line {
-    padding: 6px 8px; border-radius: var(--radius-sm, 8px);
-    background: var(--code-bg, rgba(0,0,0,0.26));
-    border: 1px solid var(--glass-border, rgba(255,255,255,0.12));
+    padding: 6px 8px; border-radius: var(--radius-sm);
+    background: var(--code-bg);
+    border: 1px solid var(--glass-border);
     font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   input[type="range"] {
-    width: 100%; accent-color: var(--brand-solid, #6366f1); cursor: pointer; height: 5px;
+    width: 100%; accent-color: var(--brand-solid); cursor: pointer; height: 5px;
   }
   .hidden { display: none !important; }
   .spin { animation: spin 0.9s linear infinite; }
@@ -487,7 +424,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
     <div id="viewStyle" class="wrap hidden">
       <div class="panel" style="display:flex;flex-direction:column;gap:8px">
         <div class="row">
-          <span style="font-weight:600;font-size:11.5px">语义色板 (CSS Tokens)</span>
+          <span style="font-weight:600;font-size:11.5px">语义色板 (Orbit Plugin SDK)</span>
           <span class="muted mono" style="font-size:10.5px" id="fontName">全局字体同步</span>
         </div>
         <div class="swatch-grid">
@@ -501,21 +438,21 @@ const SAMPLE_PING_HTML = `<!doctype html>
 
       <div class="panel" style="display:flex;flex-direction:column;gap:8px">
         <div class="row">
-          <span style="font-weight:600;font-size:11.5px">动态圆角联动</span>
-          <span class="muted" style="font-size:10.5px">拖动设置圆角实时生效</span>
+          <span style="font-weight:600;font-size:11.5px">动态圆角与动效联动</span>
+          <span class="badge brand" id="envMotion">追光已开</span>
         </div>
         <div class="radius-grid">
-          <div class="radius-box" style="border-radius:var(--radius-card, 16px)">
+          <div class="radius-box" style="border-radius:var(--radius-card)">
             <div style="font-weight:600">Card</div>
-            <div class="muted mono" style="font-size:10px" id="radCard">16px</div>
+            <div class="muted mono" style="font-size:10px" id="radCard">10px</div>
           </div>
-          <div class="radius-box" style="border-radius:var(--radius-lg, 12px)">
+          <div class="radius-box" style="border-radius:var(--radius-lg)">
             <div style="font-weight:600">Large</div>
-            <div class="muted mono" style="font-size:10px" id="radLg">12px</div>
+            <div class="muted mono" style="font-size:10px" id="radLg">7px</div>
           </div>
-          <div class="radius-box" style="border-radius:var(--radius-sm, 8px)">
+          <div class="radius-box" style="border-radius:var(--radius-sm)">
             <div style="font-weight:600">Small</div>
-            <div class="muted mono" style="font-size:10px" id="radSm">8px</div>
+            <div class="muted mono" style="font-size:10px" id="radSm">5px</div>
           </div>
         </div>
       </div>
@@ -532,7 +469,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
           <span class="badge ok">在线</span>
           <span class="badge warn">限速</span>
           <span class="badge danger">告警</span>
-          <span class="badge brand">扩展</span>
+          <span class="badge brand">SDK 统一</span>
           <span class="kbd mono">Ctrl + K</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:4px">
@@ -543,16 +480,18 @@ const SAMPLE_PING_HTML = `<!doctype html>
           <div class="track"><div class="bar" id="demoBar" style="width:72%"></div></div>
           <input type="range" id="demoRange" min="0" max="100" value="72" />
         </div>
-        <div class="code-line mono muted">var(--brand-solid) · var(--glass-border) · var(--radius-card)</div>
+        <div class="code-line mono muted">/api/sdk/orbit-plugin.css · /api/sdk/orbit-plugin.js</div>
       </div>
     </div>
   </div>
 
   <script>
+    const sdk = window.OrbitPluginSDK;
     const rootEl = document.getElementById('root');
     const envTheme = document.getElementById('envTheme');
     const envZone = document.getElementById('envZone');
     const envSurface = document.getElementById('envSurface');
+    const envMotion = document.getElementById('envMotion');
     const statusDot = document.getElementById('statusDot');
     const statusTitle = document.getElementById('statusTitle');
     const statusSub = document.getElementById('statusSub');
@@ -571,34 +510,17 @@ const SAMPLE_PING_HTML = `<!doctype html>
     const viewProbe = document.getElementById('viewProbe');
     const viewStyle = document.getElementById('viewStyle');
 
-    let reqSeq = 0;
-    const pending = new Map();
     const samples = [];
     let okCount = 0;
     let totalCount = 0;
     let autoTimer = null;
     let selectedTags = [];
 
-    function callHost(type, payload) {
-      const reqId = String(++reqSeq);
-      return new Promise((resolve, reject) => {
-        pending.set(reqId, { resolve, reject });
-        window.parent.postMessage({ type, reqId, ...payload }, window.location.origin);
-      });
-    }
-
-    function reportHeight() {
-      const h = Math.ceil(rootEl.getBoundingClientRect().height) + 4;
-      if (h > 40) {
-        window.parent.postMessage({ type: 'orbit:resize', height: h }, window.location.origin);
-      }
-    }
-
     function updateStyleReadout() {
       const cs = getComputedStyle(document.documentElement);
-      document.getElementById('radCard').textContent = cs.getPropertyValue('--radius-card').trim() || '16px';
-      document.getElementById('radLg').textContent = cs.getPropertyValue('--radius-lg').trim() || '12px';
-      document.getElementById('radSm').textContent = cs.getPropertyValue('--radius-sm').trim() || '8px';
+      document.getElementById('radCard').textContent = cs.getPropertyValue('--radius-card').trim() || '10px';
+      document.getElementById('radLg').textContent = cs.getPropertyValue('--radius-lg').trim() || '7px';
+      document.getElementById('radSm').textContent = cs.getPropertyValue('--radius-sm').trim() || '5px';
       const fontRaw = cs.getPropertyValue('--orbit-font').trim();
       if (fontRaw) {
         document.getElementById('fontName').textContent = fontRaw.split(',')[0].replace(/['"]/g, '');
@@ -615,8 +537,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
         const y = h - pad - ((v / max) * (h - pad * 2));
         return [x.toFixed(1), y.toFixed(1)];
       });
-      const lineStr = pts.map((p) => p.join(',')).join(' ');
-      sparkLine.setAttribute('points', lineStr);
+      sparkLine.setAttribute('points', pts.map((p) => p.join(',')).join(' '));
       if (pts.length > 1) {
         sparkArea.setAttribute('d', 'M ' + pts[0][0] + ',' + h + ' L ' + pts.map((p) => p.join(',')).join(' L ') + ' L ' + pts[pts.length - 1][0] + ',' + h + ' Z');
       } else {
@@ -626,14 +547,12 @@ const SAMPLE_PING_HTML = `<!doctype html>
 
     function renderTags() {
       document.querySelectorAll('#tagBar .chip').forEach((btn) => {
-        const active = selectedTags.includes(btn.dataset.tag);
-        btn.classList.toggle('active', active);
+        btn.classList.toggle('active', selectedTags.includes(btn.dataset.tag));
       });
     }
 
     function fmtSize(n) {
-      if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
-      return n + ' B';
+      return n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
     }
 
     async function runProbe(silent) {
@@ -643,7 +562,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
       totalCount++;
       try {
         const t0 = performance.now();
-        const res = await callHost('orbit:proxy', { route: 'probe' });
+        const res = await sdk.proxy('probe');
         const ms = Math.max(1, Math.round(performance.now() - t0));
         const bytes = JSON.stringify(res || '').length;
         okCount++;
@@ -669,12 +588,10 @@ const SAMPLE_PING_HTML = `<!doctype html>
         const rate = Math.round((okCount / totalCount) * 100);
         kpiRate.textContent = rate + '%';
         kpiRate.style.color = 'var(--danger)';
-        if (!silent) {
-          window.parent.postMessage({ type: 'orbit:toast', msg: '探测失败：' + (e.message || '未知错误'), warn: true }, window.location.origin);
-        }
+        if (!silent) sdk.toast('探测失败：' + (e.message || '未知错误'), true);
       } finally {
         probeSpinner.classList.add('hidden');
-        reportHeight();
+        sdk.reportHeight(rootEl);
       }
     }
 
@@ -685,7 +602,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
       viewProbe.classList.toggle('hidden', isStyle);
       viewStyle.classList.toggle('hidden', !isStyle);
       if (isStyle) updateStyleReadout();
-      requestAnimationFrame(reportHeight);
+      requestAnimationFrame(() => sdk.reportHeight(rootEl));
     }
 
     tabProbe.onclick = () => setActiveTab('probe');
@@ -705,29 +622,27 @@ const SAMPLE_PING_HTML = `<!doctype html>
     document.querySelectorAll('#tagBar .chip').forEach((btn) => {
       btn.onclick = () => {
         const tag = btn.dataset.tag;
-        if (selectedTags.includes(tag)) selectedTags = selectedTags.filter((t) => t !== tag);
-        else selectedTags = [...selectedTags, tag];
+        selectedTags = selectedTags.includes(tag)
+          ? selectedTags.filter((t) => t !== tag)
+          : [...selectedTags, tag];
         renderTags();
       };
     });
 
     document.getElementById('btnSave').onclick = async () => {
       try {
-        await callHost('orbit:kv:set', { key: 'note', value: noteEl.value });
-        await callHost('orbit:kv:set', { key: 'tags', value: selectedTags });
-        window.parent.postMessage({ type: 'orbit:toast', msg: '备注与标签已保存' }, window.location.origin);
+        await sdk.kv.set('note', noteEl.value);
+        await sdk.kv.set('tags', selectedTags);
+        sdk.toast('备注与标签已保存');
       } catch (e) {
-        window.parent.postMessage({ type: 'orbit:toast', msg: e.message || '保存失败', warn: true }, window.location.origin);
+        sdk.toast(e.message || '保存失败', true);
       }
     };
 
-    document.getElementById('demoToastOk').onclick = () =>
-      window.parent.postMessage({ type: 'orbit:toast', msg: '来自示例组件的常规通知' }, window.location.origin);
-    document.getElementById('demoToastWarn').onclick = () =>
-      window.parent.postMessage({ type: 'orbit:toast', msg: '来自示例组件的警告通知', warn: true }, window.location.origin);
+    document.getElementById('demoToastOk').onclick = () => sdk.toast('来自示例组件的常规通知');
+    document.getElementById('demoToastWarn').onclick = () => sdk.toast('来自示例组件的警告通知', true);
     document.getElementById('demoGhost').onclick = () => setActiveTab('probe');
-    document.getElementById('demoDanger').onclick = () =>
-      window.parent.postMessage({ type: 'orbit:toast', msg: '危险操作样式演示（未执行任何删除）', warn: true }, window.location.origin);
+    document.getElementById('demoDanger').onclick = () => sdk.toast('危险操作样式演示（未执行任何删除）', true);
 
     const demoRange = document.getElementById('demoRange');
     const demoBar = document.getElementById('demoBar');
@@ -737,41 +652,20 @@ const SAMPLE_PING_HTML = `<!doctype html>
       demoPct.textContent = demoRange.value + '%';
     };
 
-    window.addEventListener('message', (ev) => {
-      const d = ev.data || {};
-      if (d.type === 'orbit:theme') {
-        if (d.theme) {
-          document.documentElement.dataset.theme = d.theme;
-          document.documentElement.style.colorScheme = d.theme;
-          envTheme.textContent = d.theme === 'light' ? '白天' : '夜间';
-        }
-        if (typeof d.cardless === 'boolean') {
-          document.documentElement.dataset.cardless = d.cardless ? 'true' : 'false';
-          envSurface.textContent = d.cardless ? '无卡片' : '卡片';
-        }
-        if (d.zone) {
-          envZone.textContent = d.zone === 'lan' ? 'LAN' : d.zone === 'tailscale' ? 'TS' : 'WAN';
-        }
-        if (d.vars) {
-          for (const [k, v] of Object.entries(d.vars)) {
-            document.documentElement.style.setProperty(k, v);
-          }
-        }
-        updateStyleReadout();
-        requestAnimationFrame(reportHeight);
-      } else if (d.reqId && pending.has(d.reqId)) {
-        const p = pending.get(d.reqId); pending.delete(d.reqId);
-        d.ok ? p.resolve(d.data) : p.reject(new Error(d.error || 'failed'));
-      }
+    sdk.onTheme((st) => {
+      envTheme.textContent = st.theme === 'light' ? '白天' : '夜间';
+      envSurface.textContent = st.cardless ? '无卡片' : '卡片';
+      envZone.textContent = st.zone === 'lan' ? 'LAN' : st.zone === 'tailscale' ? 'TS' : 'WAN';
+      envMotion.textContent = !st.animations ? '动画关闭' : st.spotlight ? '3D 追光开' : '仅基础动效';
+      updateStyleReadout();
+      requestAnimationFrame(() => sdk.reportHeight(rootEl));
     });
 
-    if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => reportHeight()).observe(rootEl);
-    }
+    sdk.observeHeight(rootEl);
 
     Promise.all([
-      callHost('orbit:kv:get', { key: 'note' }).catch(() => null),
-      callHost('orbit:kv:get', { key: 'tags' }).catch(() => null),
+      sdk.kv.get('note').catch(() => null),
+      sdk.kv.get('tags').catch(() => null),
     ]).then(([noteRes, tagsRes]) => {
       if (noteRes && noteRes.found && typeof noteRes.value === 'string') noteEl.value = noteRes.value;
       if (tagsRes && tagsRes.found && Array.isArray(tagsRes.value)) {
@@ -781,9 +675,9 @@ const SAMPLE_PING_HTML = `<!doctype html>
     });
 
     renderSparkline();
-    window.parent.postMessage({ type: 'orbit:ready' }, window.location.origin);
+    sdk.ready();
     requestAnimationFrame(() => {
-      reportHeight();
+      sdk.reportHeight(rootEl);
       runProbe(true);
     });
   </script>
@@ -834,11 +728,12 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
   const render = (state) => {
     const isLight = state.theme === 'light';
     const cardless = Boolean(state.cardless);
+    const motionLabel = !state.animations ? '动效关' : state.spotlight ? '追光开' : '基础动效';
     el.innerHTML = \`
       <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;color:\${cardless ? 'var(--hero-ink)' : 'var(--ink)'};">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <span style="font-weight:600;line-height:1.2;">原生 ESM 渲染</span>
-          <span class="kbd-chip">\${isLight ? '白天' : '夜间'} · \${cardless ? '无卡片' : '卡片'}</span>
+          <span class="kbd-chip">\${isLight ? '白天' : '夜间'} · \${cardless ? '无卡片' : '卡片'} · \${motionLabel}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
@@ -851,7 +746,7 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
           </div>
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
             <div style="font-size:15px;font-weight:700;color:var(--warn);" class="font-mono">ESM</div>
-            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">零沙箱开销</div>
+            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">宿主追光复用</div>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
@@ -872,7 +767,12 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
     });
   };
 
-  let current = { theme: ctx.theme, cardless: ctx.cardless };
+  let current = {
+    theme: ctx.theme,
+    cardless: ctx.cardless,
+    animations: ctx.animations !== false,
+    spotlight: Boolean(ctx.spotlight),
+  };
   render(current);
   ctx.kv.get('count').then((r) => {
     if (r && r.found && typeof r.value === 'number') { count = r.value; render(current); }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Plus, Trash2, X } from 'lucide-react';
+import { Check, Plus, Star, Trash2, X } from 'lucide-react';
 import { useOrbitHost } from '../../sdk/host';
 import { AppIcon, CenteredModal, IconPicker } from '../../sdk/primitives';
 import type { SettingsPanelProps } from '../../sdk/types';
@@ -26,6 +26,19 @@ export function SearchSettingsPanel({ highlightSection }: SettingsPanelProps) {
   const [newEngUrl, setNewEngUrl] = useState('');
   const [newEngIcon, setNewEngIcon] = useState('');
   const [newEngColor, setNewEngColor] = useState('#38bdf8');
+
+  const fallbackEngineId = settings.engines[0]?.id || 'google';
+  const rawDefaultId = settings.defaultEngineId || settings.activeEngineId || fallbackEngineId;
+  const defaultEngineId = settings.engines.some((e) => e.id === rawDefaultId)
+    ? rawDefaultId
+    : fallbackEngineId;
+
+  const setDefaultEngine = (id: string) => {
+    const target = settings.engines.find((e) => e.id === id);
+    if (!target) return;
+    updateSettings({ defaultEngineId: id, activeEngineId: id });
+    toast(`已将 ${target.name} 设为默认搜索引擎`);
+  };
 
   const sectionHighlightStyle = (sectionId: string): React.CSSProperties =>
     highlightSection === sectionId
@@ -110,7 +123,7 @@ export function SearchSettingsPanel({ highlightSection }: SettingsPanelProps) {
     };
     const next = [...settings.engines];
     next.splice(Math.max(0, next.length - 1), 0, eng);
-    updateSettings({ engines: next, activeEngineId: eng.id });
+    updateSettings({ engines: next });
     resetAddDraft();
     setAddModalOpen(false);
     toast(`已添加 ${name}`);
@@ -173,69 +186,118 @@ export function SearchSettingsPanel({ highlightSection }: SettingsPanelProps) {
         </div>
 
         <div className="space-y-2">
-          {settings.engines.map((e) => (
-            <div
-              key={e.id}
-              className="rounded-xl p-2.5"
-              style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <AppIcon
-                    icon={e.icon}
-                    title={e.name}
-                    color={e.color}
-                    engineId={e.id}
-                    targetUrl={e.url}
-                    boxClass="w-7 h-7"
-                    iconClass="w-3.5 h-3.5"
-                    roundedClass="rounded-lg"
-                  />
-                  <div className="min-w-0">
-                    <div className="font-medium flex items-center gap-1.5">
-                      <span className="leading-snug">{e.name}</span>
-                      <span className="kbd-chip">{e.key}</span>
-                    </div>
-                    <div
-                      className={`${e.url ? 'font-mono ' : ''}truncate leading-snug`}
-                      style={{ color: 'var(--ink-muted)' }}
-                    >
-                      {e.url || '站内检索'}
+          {settings.engines.map((e) => {
+            const isDefault = e.id === defaultEngineId;
+            return (
+              <div
+                key={e.id}
+                className="rounded-xl p-2.5"
+                style={{
+                  background: isDefault ? 'rgba(99, 102, 241, 0.1)' : 'var(--pill-bg)',
+                  border: isDefault
+                    ? '1px solid var(--brand)'
+                    : '1px solid var(--glass-border)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AppIcon
+                      icon={e.icon}
+                      title={e.name}
+                      color={e.color}
+                      engineId={e.id}
+                      targetUrl={e.url}
+                      boxClass="w-7 h-7"
+                      iconClass="w-3.5 h-3.5"
+                      roundedClass="rounded-lg"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                        <span className="leading-snug">{e.name}</span>
+                        <span className="kbd-chip">{e.key}</span>
+                        {isDefault && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-[2px] rounded text-[10px] leading-none font-medium"
+                            style={{ background: 'var(--brand-solid)', color: '#fff' }}
+                          >
+                            <Star className="w-2.5 h-2.5 fill-current" />
+                            <span>默认</span>
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`${e.url ? 'font-mono ' : ''}truncate leading-snug`}
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        {e.url || '站内检索'}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openEditEngine(e)}
-                    className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center leading-none cursor-pointer orbit-hover"
-                    style={{ background: 'var(--pill-hover)' }}
-                  >
-                    编辑
-                  </button>
-                  {e.id !== 'local' && settings.engines.length > 2 && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => setDefaultEngine(e.id)}
+                        className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 leading-none cursor-pointer orbit-hover"
+                        style={{ background: 'var(--pill-hover)', color: 'var(--brand)' }}
+                        title="设为默认搜索引擎"
+                      >
+                        <Star className="w-3 h-3" />
+                        <span>设为默认</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        const next = settings.engines.filter((x) => x.id !== e.id);
-                        updateSettings({
-                          engines: next,
-                          activeEngineId:
-                            settings.activeEngineId === e.id ? next[0].id : settings.activeEngineId,
-                        });
-                      }}
-                      className="h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer orbit-hover"
-                      style={{ color: 'var(--danger)' }}
-                      title="删除"
+                      onClick={() => openEditEngine(e)}
+                      className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center leading-none cursor-pointer orbit-hover"
+                      style={{ background: 'var(--pill-hover)' }}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      编辑
                     </button>
-                  )}
+                    {(() => {
+                      const canDelete = e.id !== 'local' && settings.engines.length > 2;
+                      return (
+                        <button
+                          type="button"
+                          disabled={!canDelete}
+                          onClick={() => {
+                            if (!canDelete) return;
+                            const next = settings.engines.filter((x) => x.id !== e.id);
+                            const nextDefault =
+                              defaultEngineId === e.id ? next[0].id : defaultEngineId;
+                            updateSettings({
+                              engines: next,
+                              defaultEngineId: nextDefault,
+                              activeEngineId:
+                                settings.activeEngineId === e.id
+                                  ? nextDefault
+                                  : settings.activeEngineId,
+                            });
+                          }}
+                          className={`h-7 w-7 rounded-lg inline-flex items-center justify-center ${
+                            canDelete
+                              ? 'cursor-pointer orbit-hover'
+                              : 'opacity-40 cursor-not-allowed'
+                          }`}
+                          style={{ color: canDelete ? 'var(--danger)' : 'var(--ink-subtle)' }}
+                          title={
+                            e.id === 'local'
+                              ? '站内搜索为内置引擎，禁止删除'
+                              : canDelete
+                                ? '删除'
+                                : '至少保留两个搜索引擎'
+                          }
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      );
+                    })()}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

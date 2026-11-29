@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { api } from '../api/client';
 import { useOrbitHost } from '../sdk/host';
-import { WidgetSurface, getPluginIcon } from '../sdk/primitives';
+import {
+  WidgetSurface,
+  bindMotionCardElement,
+  getPluginIcon,
+  type MotionCardHandle,
+} from '../sdk/primitives';
 import type { PluginManifest, PluginStateRecord } from '../sdk/types';
 
 function readShellCssVars(): Record<string, string> {
@@ -19,6 +24,7 @@ function readShellCssVars(): Record<string, string> {
     '--glass-blur',
     '--glass-border',
     '--glass-border-hover',
+    '--glass-highlight',
     '--ink',
     '--ink-muted',
     '--ink-subtle',
@@ -68,32 +74,156 @@ export function ExternalWidgetHost({
   const [reloadKey, setReloadKey] = useState(0);
   const [frameHeight, setFrameHeight] = useState(compact ? 320 : 180);
   const [esmError, setEsmError] = useState<string | null>(null);
+  const surfaceRef = useRef<MotionCardHandle>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const iframePointerCleanupRef = useRef<(() => void) | null>(null);
+  const pointerInIframeRef = useRef(false);
   const esmMountRef = useRef<HTMLDivElement>(null);
-  const esmThemeListenersRef = useRef<Set<(payload: { theme: 'dark' | 'light'; cardless: boolean; vars: Record<string, string> }) => void>>(new Set());
+  const esmThemeListenersRef = useRef<
+    Set<
+      (payload: {
+        theme: 'dark' | 'light';
+        cardless: boolean;
+        animations: boolean;
+        spotlight: boolean;
+        vars: Record<string, string>;
+      }) => void
+    >
+  >(new Set());
+  const esmMotionCleanupsRef = useRef<Set<() => void>>(new Set());
 
   const ext = manifest.external;
   const entry = ext?.entry || 'widget.html';
-  const renderMode = ext?.renderMode || (entry.endsWith('.mjs') || entry.endsWith('.js') ? 'esm' : 'iframe');
+  const renderMode =
+    ext?.renderMode || (entry.endsWith('.mjs') || entry.endsWith('.js') ? 'esm' : 'iframe');
   const assetUrl = `/api/p/${encodeURIComponent(manifest.id)}/assets/${entry}?v=${encodeURIComponent(manifest.version)}_${reloadKey}`;
 
   const styleManaged = (record.style?.managed ?? manifest.style?.managed) !== false;
   const hideHeader = Boolean(record.style?.hideHeader ?? manifest.style?.hideHeader) || cardless;
   const theme = host.resolvedTheme;
+  const animationsEnabled = host.settings.enableAnimations !== false;
+  const spotlightEnabled = host.settings.enableTilt && animationsEnabled && !host.layoutEditing;
+
+  const spotlightEnabledRef = useRef(spotlightEnabled);
+  spotlightEnabledRef.current = spotlightEnabled;
+
+  const forwardIframePointer = useCallback((clientX: number, clientY: number) => {
+    const iframe = iframeRef.current;
+    const surface = surfaceRef.current;
+    const card = surface?.getElement();
+    if (!iframe || !surface || !card) return;
+
+    // Walk un-transformed CSS layout offsets from iframe up to MotionCard so spotlight & tilt
+    // remain pixel-accurate with zero 3D-perspective drift.
+    let ox = 0;
+    let oy = 0;
+    let cur: HTMLElement | null = iframe;
+    while (cur && cur !== card) {
+      ox += cur.offsetLeft;
+      oy += cur.offsetTop;
+      cur = cur.offsetParent as HTMLElement | null;
+    }
+
+    if (cur === card) {
+      surface.updatePointerLocal(ox + clientX, oy + clientY);
+    } else {
+      const fRect = iframe.getBoundingClientRect();
+      const cw = iframe.clientWidth || fRect.width || 1;
+      const ch = iframe.clientHeight || fRect.height || 1;
+      surface.updatePointerFromClient(
+        fRect.left + (clientX / cw) * fRect.width,
+        fRect.top + (clientY / ch) * fRect.height,
+      );
+    }
+  }, []);
+
+  const clearIframePointerIfOutside = useCallback(() => {
+    pointerInIframeRef.current = false;
+    const card = surfaceRef.current?.getElement();
+    if (!card || !card.matches(':hover')) {
+      surfaceRef.current?.clearPointer();
+    }
+  }, []);
+
+  // Automatically bind passive pointer listeners onto same-origin iframes so ALL iframe
+  // plugins receive seamless host spotlight & 3D micro-tilt without custom plugin code.
+  const bindSameOriginIframePointer = useCallback(() => {
+    iframePointerCleanupRef.current?.();
+    iframePointerCleanupRef.current = null;
+
+    if (compact) return;
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+
+    try {
+      const doc = iframe.contentDocument;
+      const win = iframe.contentWindow as (Window & { __orbitHostPointerBound?: boolean }) | null;
+      if (!doc || !win) return;
+
+      win.__orbitHostPointerBound = true;
+
+      const onFrameMove = (ev: MouseEvent) => {
+        pointerInIframeRef.current = true;
+        forwardIframePointer(ev.clientX, ev.clientY);
+      };
+      const onFrameLeave = () => {
+        clearIframePointerIfOutside();
+      };
+
+      doc.addEventListener('mousemove', onFrameMove, { passive: true });
+      doc.documentElement?.addEventListener('mouseleave', onFrameLeave, { passive: true });
+
+      iframePointerCleanupRef.current = () => {
+        try {
+          doc.removeEventListener('mousemove', onFrameMove);
+          doc.documentElement?.removeEventListener('mouseleave', onFrameLeave);
+          delete win.__orbitHostPointerBound;
+        } catch {
+          // ignore unloaded document
+        }
+      };
+    } catch {
+      // Cross-origin iframe: rely on OrbitPluginSDK's `orbit:pointer` postMessage bridge
+    }
+  }, [clearIframePointerIfOutside, compact, forwardIframePointer]);
+
+  useEffect(() => {
+    return () => {
+      iframePointerCleanupRef.current?.();
+      iframePointerCleanupRef.current = null;
+    };
+  }, []);
+
+  // Guard against fast cursor exits out of an iframe directly onto the host page
+  useEffect(() => {
+    if (compact || renderMode !== 'iframe') return;
+    const onHostMove = (ev: MouseEvent) => {
+      if (!pointerInIframeRef.current) return;
+      const card = surfaceRef.current?.getElement();
+      if (!card || !(ev.target instanceof Node) || !card.contains(ev.target)) {
+        pointerInIframeRef.current = false;
+        surfaceRef.current?.clearPointer();
+      }
+    };
+    document.addEventListener('mousemove', onHostMove, { passive: true });
+    return () => document.removeEventListener('mousemove', onHostMove);
+  }, [compact, renderMode]);
 
   const pushTheme = useCallback(() => {
     const vars = styleManaged ? readShellCssVars() : {};
     const iframe = iframeRef.current;
     if (iframe) {
-      // Directly sync color-scheme & transparent canvas on same-origin iframe document
-      // so dark mode never triggers an opaque light canvas due to color-scheme mismatch.
+      // Directly sync color-scheme, animation/spotlight flags & transparent canvas on same-origin iframe
       try {
         const doc = iframe.contentDocument;
         if (doc?.documentElement) {
           doc.documentElement.style.colorScheme = theme;
           doc.documentElement.style.backgroundColor = 'transparent';
           doc.documentElement.dataset.theme = theme;
+          doc.documentElement.dataset.glass = theme;
           doc.documentElement.dataset.cardless = cardless ? 'true' : 'false';
+          doc.documentElement.dataset.orbitAnimations = animationsEnabled ? 'on' : 'off';
+          doc.documentElement.dataset.orbitSpotlight = spotlightEnabled ? 'on' : 'off';
           if (styleManaged) {
             for (const [k, v] of Object.entries(vars)) {
               doc.documentElement.style.setProperty(k, v);
@@ -115,7 +245,8 @@ export function ExternalWidgetHost({
           managed: styleManaged,
           cardless,
           vars,
-          animations: host.settings.enableAnimations !== false,
+          animations: animationsEnabled,
+          spotlight: spotlightEnabled,
           cdnBase: host.cdnBase,
           zone: host.zone,
           isGuest: host.isGuest,
@@ -123,9 +254,16 @@ export function ExternalWidgetHost({
         window.location.origin,
       );
     }
+
     // Also notify active ESM plugin listeners without remounting
     if (esmThemeListenersRef.current.size > 0) {
-      const payload = { theme, cardless, vars };
+      const payload = {
+        theme,
+        cardless,
+        animations: animationsEnabled,
+        spotlight: spotlightEnabled,
+        vars,
+      };
       esmThemeListenersRef.current.forEach((cb) => {
         try {
           cb(payload);
@@ -134,7 +272,16 @@ export function ExternalWidgetHost({
         }
       });
     }
-  }, [cardless, host.cdnBase, host.isGuest, host.settings.enableAnimations, host.zone, styleManaged, theme]);
+  }, [
+    animationsEnabled,
+    cardless,
+    host.cdnBase,
+    host.isGuest,
+    host.zone,
+    spotlightEnabled,
+    styleManaged,
+    theme,
+  ]);
 
   useEffect(() => {
     pushTheme();
@@ -144,6 +291,7 @@ export function ExternalWidgetHost({
     host.settings.glassBlur,
     host.settings.glassRadius,
     host.settings.fontConfig,
+    host.settings.enableTilt,
   ]);
 
   useEffect(() => {
@@ -163,6 +311,9 @@ export function ExternalWidgetHost({
         msg?: string;
         warn?: boolean;
         height?: number;
+        action?: 'move' | 'leave';
+        x?: number;
+        y?: number;
       };
       if (!payload || typeof payload.type !== 'string') return;
       const reply = (ok: boolean, data?: unknown, error?: string) => {
@@ -176,6 +327,16 @@ export function ExternalWidgetHost({
         switch (payload.type) {
           case 'orbit:ready': {
             pushTheme();
+            bindSameOriginIframePointer();
+            break;
+          }
+          case 'orbit:pointer': {
+            if (payload.action === 'move' && typeof payload.x === 'number' && typeof payload.y === 'number') {
+              pointerInIframeRef.current = true;
+              forwardIframePointer(payload.x, payload.y);
+            } else if (payload.action === 'leave') {
+              clearIframePointerIfOutside();
+            }
             break;
           }
           case 'orbit:resize': {
@@ -227,7 +388,15 @@ export function ExternalWidgetHost({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [host, manifest.id, pushTheme, renderMode]);
+  }, [
+    bindSameOriginIframePointer,
+    clearIframePointerIfOutside,
+    forwardIframePointer,
+    host,
+    manifest.id,
+    pushTheme,
+    renderMode,
+  ]);
 
   useEffect(() => {
     if (renderMode !== 'esm') return;
@@ -240,6 +409,8 @@ export function ExternalWidgetHost({
     setEsmError(null);
     container.innerHTML = '';
     esmThemeListenersRef.current.clear();
+    esmMotionCleanupsRef.current.forEach((fn) => fn());
+    esmMotionCleanupsRef.current.clear();
 
     void import(/* @vite-ignore */ assetUrl)
       .then((mod) => {
@@ -252,9 +423,30 @@ export function ExternalWidgetHost({
           theme,
           managed: styleManaged,
           cardless,
+          animations: animationsEnabled,
+          spotlight: spotlightEnabled,
           vars: styleManaged ? readShellCssVars() : {},
+          motion: {
+            bindCard: (target: HTMLElement, opts?: { disabled?: boolean }) => {
+              const unbind = bindMotionCardElement(target, {
+                isEnabled: () => spotlightEnabledRef.current,
+                disabled: opts?.disabled,
+              });
+              esmMotionCleanupsRef.current.add(unbind);
+              return () => {
+                unbind();
+                esmMotionCleanupsRef.current.delete(unbind);
+              };
+            },
+          },
           onThemeChange: (
-            cb: (p: { theme: 'dark' | 'light'; cardless: boolean; vars: Record<string, string> }) => void,
+            cb: (p: {
+              theme: 'dark' | 'light';
+              cardless: boolean;
+              animations: boolean;
+              spotlight: boolean;
+              vars: Record<string, string>;
+            }) => void,
           ) => {
             esmThemeListenersRef.current.add(cb);
             return () => esmThemeListenersRef.current.delete(cb);
@@ -274,8 +466,18 @@ export function ExternalWidgetHost({
             delete: (key: string) => api.deletePluginKV(manifest.id, key),
           },
         };
-        if (typeof (modRef as { mount?: (el: HTMLElement, ctx: Record<string, unknown>) => void | (() => void) }).mount === 'function') {
-          cleanup = (modRef as { mount: (el: HTMLElement, ctx: Record<string, unknown>) => void | (() => void) }).mount(container, ctx);
+        if (
+          typeof (
+            modRef as {
+              mount?: (el: HTMLElement, ctx: Record<string, unknown>) => void | (() => void);
+            }
+          ).mount === 'function'
+        ) {
+          cleanup = (
+            modRef as {
+              mount: (el: HTMLElement, ctx: Record<string, unknown>) => void | (() => void);
+            }
+          ).mount(container, ctx);
         } else {
           setEsmError('ESM 插件缺少 mount(el, ctx) 导出');
         }
@@ -289,11 +491,13 @@ export function ExternalWidgetHost({
     return () => {
       cancelled = true;
       esmThemeListenersRef.current.clear();
+      esmMotionCleanupsRef.current.forEach((fn) => fn());
+      esmMotionCleanupsRef.current.clear();
       if (typeof cleanup === 'function') cleanup();
       else if (modRef?.unmount) modRef.unmount(container);
       container.innerHTML = '';
     };
-    // Theme updates are dispatched reactively via onThemeChange without remounting
+    // Theme/motion updates are dispatched reactively via onThemeChange without remounting
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assetUrl, host.isGuest, host.zone, manifest.id, record.config, renderMode]);
 
@@ -301,7 +505,13 @@ export function ExternalWidgetHost({
     <div
       data-theme={theme}
       data-cardless={cardless ? 'true' : 'false'}
-      className={compact ? 'space-y-2' : cardless ? 'p-1 h-full flex flex-col' : 'p-4 space-y-2.5 h-full flex flex-col'}
+      className={
+        compact
+          ? 'space-y-2'
+          : cardless
+            ? 'p-1 h-full flex flex-col'
+            : 'p-4 space-y-2.5 h-full flex flex-col'
+      }
     >
       {!hideHeader && (
         <div className="flex items-center justify-between gap-2 text-xs">
@@ -314,7 +524,7 @@ export function ExternalWidgetHost({
           <button
             type="button"
             onClick={() => setReloadKey((k) => k + 1)}
-            className="p-1 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer shrink-0"
+            className="relative z-[3] p-1 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer shrink-0"
             style={{ color: 'var(--ink-muted)' }}
             title="刷新"
           >
@@ -330,7 +540,10 @@ export function ExternalWidgetHost({
       ) : renderMode === 'esm' ? (
         <div className="min-h-[80px]">
           {esmError ? (
-            <div className="text-xs p-3 rounded-xl" style={{ background: 'var(--pill-bg)', color: 'var(--danger)' }}>
+            <div
+              className="text-xs p-3 rounded-xl"
+              style={{ background: 'var(--pill-bg)', color: 'var(--danger)' }}
+            >
               {esmError}
             </div>
           ) : (
@@ -342,7 +555,10 @@ export function ExternalWidgetHost({
           ref={iframeRef}
           src={assetUrl}
           title={title || manifest.name}
-          onLoad={pushTheme}
+          onLoad={() => {
+            pushTheme();
+            bindSameOriginIframePointer();
+          }}
           sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
           className="w-full border-0 rounded-xl bg-transparent block"
           style={{ height: `${frameHeight}px`, colorScheme: theme }}
@@ -355,9 +571,10 @@ export function ExternalWidgetHost({
 
   return (
     <WidgetSurface
+      ref={surfaceRef}
       cardless={cardless}
       managed={styleManaged}
-      enableTilt={host.settings.enableTilt && host.settings.enableAnimations !== false}
+      enableTilt={host.settings.enableTilt && animationsEnabled}
       layoutEditing={host.layoutEditing}
     >
       {cardInner}

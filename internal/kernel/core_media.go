@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -711,6 +712,198 @@ func (k *Kernel) handleDeleteCustomFont(w http.ResponseWriter, r *http.Request) 
 	}
 	_ = os.Remove(filepath.Join(k.cfg.DataDir, "fonts", name))
 	plugin.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---------- Built-in WebFont Local Cache Proxy ----------
+
+const maxBuiltinFontAssetBytes = 10 << 20
+
+var builtinFontAllowedPrefixes = []string{
+	"@fontsource/inter@5.3.0/",
+	"@fontsource/noto-sans-sc@5.3.1/",
+	"@fontsource/ubuntu-mono@5.3.0/",
+	"@luzixu/oppo-sans@0.1.2/",
+	"misans@5.0.0/",
+}
+
+var defaultBuiltinFontMirrors = []string{
+	"https://fastly.jsdelivr.net/npm",
+	"https://cdn.jsdmirror.com/npm",
+	"https://s4.zstatic.net/npm",
+	"https://cdn.jsdelivr.net/npm",
+}
+
+type BuiltinFontService struct {
+	dataDir string
+	client  *http.Client
+	mu      sync.Mutex
+	mirrors []string
+}
+
+func NewBuiltinFontService(dataDir string) *BuiltinFontService {
+	tr := NewDirectLANTransport(false)
+	tr.MaxIdleConnsPerHost = 16
+	return &BuiltinFontService{
+		dataDir: dataDir,
+		client:  &http.Client{Timeout: 10 * time.Second, Transport: tr},
+		mirrors: append([]string(nil), defaultBuiltinFontMirrors...),
+	}
+}
+
+// SetBuiltinFontMirrors overrides upstream font mirrors (used in unit tests).
+func (k *Kernel) SetBuiltinFontMirrors(mirrors []string) {
+	if k.fonts == nil {
+		return
+	}
+	k.fonts.mu.Lock()
+	k.fonts.mirrors = append([]string(nil), mirrors...)
+	k.fonts.mu.Unlock()
+}
+
+func sanitizeBuiltinFontRel(raw string) (string, string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.Contains(raw, "\\") || strings.ContainsAny(raw, "?#\r\n\x00") {
+		return "", "", false
+	}
+	cleaned := strings.TrimPrefix(path.Clean("/"+raw), "/")
+	if cleaned == "" || strings.Contains(cleaned, "..") {
+		return "", "", false
+	}
+	allowedPrefix := false
+	for _, pfx := range builtinFontAllowedPrefixes {
+		if strings.HasPrefix(cleaned, pfx) && len(cleaned) > len(pfx) {
+			allowedPrefix = true
+			break
+		}
+	}
+	if !allowedPrefix {
+		return "", "", false
+	}
+	ext := strings.ToLower(path.Ext(cleaned))
+	switch ext {
+	case ".css", ".woff2", ".woff", ".ttf", ".otf":
+		return cleaned, ext, true
+	default:
+		return "", "", false
+	}
+}
+
+func (s *BuiltinFontService) getCachedFile(ctx context.Context, rel, ext string) (string, error) {
+	cacheRoot := filepath.Join(s.dataDir, "cache", "fonts")
+	dstPath := filepath.Join(cacheRoot, filepath.FromSlash(rel))
+	cleanRoot := filepath.Clean(cacheRoot) + string(filepath.Separator)
+	if !strings.HasPrefix(filepath.Clean(dstPath), cleanRoot) {
+		return "", errors.New("invalid font cache path")
+	}
+
+	if st, err := os.Stat(dstPath); err == nil && !st.IsDir() && st.Size() > 0 {
+		return dstPath, nil
+	}
+
+	s.mu.Lock()
+	mirrors := append([]string(nil), s.mirrors...)
+	s.mu.Unlock()
+
+	var lastErr error
+	for _, base := range mirrors {
+		baseTrim := strings.TrimRight(strings.TrimSpace(base), "/")
+		if baseTrim == "" {
+			continue
+		}
+		reqURL := baseTrim + "/" + rel
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("User-Agent", "Orbit/1.0")
+		resp, err := s.client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBuiltinFontAssetBytes+1))
+		status := resp.StatusCode
+		_ = resp.Body.Close()
+
+		if readErr != nil || status != http.StatusOK || len(data) == 0 || len(data) > maxBuiltinFontAssetBytes {
+			lastErr = fmt.Errorf("upstream %s status %d", baseTrim, status)
+			continue
+		}
+		if ext == ".css" {
+			head := strings.ToLower(strings.TrimSpace(string(data[:min(256, len(data))])))
+			if strings.HasPrefix(head, "<!doctype html") || strings.HasPrefix(head, "<html") {
+				lastErr = fmt.Errorf("upstream %s returned html", baseTrim)
+				continue
+			}
+		}
+
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+			return "", err
+		}
+		var randBuf [6]byte
+		_, _ = rand.Read(randBuf[:])
+		tmpPath := dstPath + "." + hex.EncodeToString(randBuf[:]) + ".tmp"
+		if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+			_ = os.Remove(tmpPath)
+			return "", err
+		}
+		if err := os.Rename(tmpPath, dstPath); err != nil {
+			_ = os.Remove(tmpPath)
+			if st, stErr := os.Stat(dstPath); stErr == nil && st.Size() > 0 {
+				return dstPath, nil
+			}
+			return "", err
+		}
+
+		// Promote the working mirror so subsequent font subset requests hit it first.
+		s.mu.Lock()
+		for i, m := range s.mirrors {
+			if m == base && i > 0 {
+				reordered := make([]string, 0, len(s.mirrors))
+				reordered = append(reordered, base)
+				reordered = append(reordered, s.mirrors[:i]...)
+				reordered = append(reordered, s.mirrors[i+1:]...)
+				s.mirrors = reordered
+				break
+			}
+		}
+		s.mu.Unlock()
+		return dstPath, nil
+	}
+
+	if lastErr == nil {
+		lastErr = os.ErrNotExist
+	}
+	return "", lastErr
+}
+
+func (k *Kernel) handleServeBuiltinFont(w http.ResponseWriter, r *http.Request) {
+	rel, ext, ok := sanitizeBuiltinFontRel(r.PathValue("path"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	filePath, err := k.fonts.getCachedFile(r.Context(), rel, ext)
+	if err != nil {
+		http.Error(w, "failed to load builtin font asset", http.StatusBadGateway)
+		return
+	}
+	switch ext {
+	case ".css":
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case ".woff2":
+		w.Header().Set("Content-Type", "font/woff2")
+	case ".woff":
+		w.Header().Set("Content-Type", "font/woff")
+	case ".ttf":
+		w.Header().Set("Content-Type", "font/ttf")
+	case ".otf":
+		w.Header().Set("Content-Type", "font/otf")
+	}
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, filePath)
 }
 
 // ---------- User Avatars (Upload / Delete / Serve) ----------

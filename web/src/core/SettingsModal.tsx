@@ -78,7 +78,7 @@ const STATIC_SEARCH_ITEMS: SearchableSettingItem[] = [
   { id: 's-cdn', tab: 'appearance', sectionId: 'sec-cdn', title: '资源加载与外部 CDN', desc: '默认纯本地加载，可选 jsDelivr / 国内镜像 / 自定义 CDN', keywords: 'cdn 本地 资源 镜像 jsdelivr fastly zstatic jsdmirror 离线 加速' },
   { id: 's-wallpaper', tab: 'appearance', sectionId: 'sec-wallpaper', title: '背景壁纸', desc: '本地预设、本地壁纸库、Bing 每日与外链', keywords: '壁纸 背景 bing 本地 轮换 外链' },
   { id: 's-search-icon', tab: 'search', sectionId: 'sec-search-bar', title: '搜索栏显示', desc: '仅显示搜索引擎图标', keywords: '搜索引擎 仅图标 搜索栏' },
-  { id: 's-search-eng', tab: 'search', sectionId: 'sec-search-eng', title: '搜索引擎', desc: '新增/编辑引擎与图标', keywords: '引擎 google bing github bilibili 快捷键 图标' },
+  { id: 's-search-eng', tab: 'search', sectionId: 'sec-search-eng', title: '搜索引擎与默认引擎', desc: '设置默认搜索引擎、新增/编辑引擎与图标', keywords: '引擎 默认 默认搜索引擎 设为默认 google bing github bilibili 快捷键 图标' },
   { id: 's-bm-view', tab: 'bookmarks', sectionId: 'sec-bm-view', title: '书签样式与分组', desc: '卡片/图标视图与分组管理', keywords: '书签 分组 卡片 图标 视图' },
   { id: 's-bm-list', tab: 'bookmarks', sectionId: 'sec-bm-list', title: '书签列表', desc: '新增、编辑、移动与批量删除', keywords: '书签 列表 编辑 删除 批量' },
   { id: 's-bm-import', tab: 'bookmarks', sectionId: 'sec-bm-import', title: '导入书签', desc: '浏览器 HTML 与 Sun-Panel JSON', keywords: '导入 浏览器 html sun-panel json' },
@@ -708,7 +708,9 @@ export function SettingsModal() {
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className="px-3 py-2 rounded-xl flex items-center gap-2 shrink-0 cursor-pointer transition-colors"
+                  className={`px-3 py-2 rounded-xl flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
+                    active ? '' : 'hover:!text-[var(--ink)]'
+                  }`}
                   style={{
                     background: active ? 'var(--brand-solid)' : 'transparent',
                     color: active ? '#fff' : 'var(--ink-muted)',
@@ -885,7 +887,7 @@ export function SettingsModal() {
                       <div>
                         <div className="font-medium">3D 追光动效</div>
                         <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                          卡片悬停微倾与镜面高光追踪
+                          卡片悬停 3D 微倾与圆形追光（关闭后保留基础悬停动画）
                         </div>
                       </div>
                       <input
@@ -909,7 +911,7 @@ export function SettingsModal() {
                       <TypeIcon className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
                       <span className="leading-none">全局字体</span>
                       <span className="kbd-chip text-[10px]">
-                        {activeCdnBase ? 'CDN 在线加载' : '纯本地模式'}
+                        {activeCdnBase ? 'CDN 加速加载' : '本地缓存加载'}
                       </span>
                     </span>
                     <label
@@ -934,15 +936,6 @@ export function SettingsModal() {
                       />
                     </label>
                   </div>
-
-                  {!activeCdnBase && (
-                    <div
-                      className="px-3 py-2 rounded-xl text-[11px]"
-                      style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
-                    >
-                      当前默认纯本地加载，不会请求外部字体 CDN；如需加载在线字体包，可在下方「资源加载与外部 CDN」开启镜像或直接导入本地字体文件。
-                    </div>
-                  )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {BUILTIN_FONTS.map((bf) => {
@@ -1107,7 +1100,7 @@ export function SettingsModal() {
                   )}
 
                   <div className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-                    默认全部核心脚本、图标与预设壁纸均本地加载，不依赖任何外部网络。若需在线加载第三方字体或供扩展引用，可选用 jsDelivr、Zstatic、JSDMirror 或自建安全源（已内置安全拦截，禁止引用高危投毒源 BootCDN / Staticfile）。
+                    默认全部核心脚本、图标、预设壁纸均本地加载，切换内置字体时由 Orbit 服务端本地代理缓存，浏览器无需直连外部 CDN。若需让浏览器直接从外部 CDN 加载字体或供扩展引用，可选用 jsDelivr、Zstatic、JSDMirror 或自建安全源（已内置安全拦截，禁止引用高危投毒源 BootCDN / Staticfile）。
                   </div>
                 </section>
 

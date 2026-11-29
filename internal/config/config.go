@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the current Orbit release version (overridable via -ldflags).
-var Version = "0.2.1"
+var Version = "0.2.2"
 
 // DefaultMaxClips is the default maximum number of clipboard items retained per user.
 const DefaultMaxClips = 200
@@ -76,6 +76,7 @@ func Load() (*Config, error) {
 		filepath.Join(dataDir, "fonts"),
 		filepath.Join(dataDir, "plugins"),
 		filepath.Join(dataDir, "cache", "bing"),
+		filepath.Join(dataDir, "cache", "fonts"),
 	} {
 		if err := os.MkdirAll(sub, 0o755); err != nil {
 			return nil, err
