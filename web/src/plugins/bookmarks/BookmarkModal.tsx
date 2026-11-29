@@ -288,7 +288,7 @@ export function BookmarkModal({
               />
             </div>
 
-            <div className="flex gap-1.5">
+            <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 placeholder="新建分组名称..."
@@ -300,7 +300,7 @@ export function BookmarkModal({
               <button
                 type="button"
                 onClick={() => void handleAddGroup()}
-                className="px-2.5 rounded-lg cursor-pointer orbit-hover"
+                className="h-8 px-2.5 rounded-lg inline-flex items-center justify-center cursor-pointer orbit-hover"
                 style={{ background: 'var(--pill-hover)' }}
               >
                 + 分组
@@ -340,7 +340,7 @@ export function BookmarkModal({
               style={inputStyle}
             />
 
-            <div className="pt-1 border-t space-y-1.5" style={{ borderColor: 'var(--glass-border)' }}>
+            <div className="pt-2.5 border-t space-y-1.5" style={{ borderColor: 'var(--glass-border)' }}>
               <div style={{ color: 'var(--ink-muted)' }}>图标与配色</div>
               <IconPicker
                 icon={icon}

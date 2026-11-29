@@ -277,17 +277,18 @@ export function SearchWidget({
           ))}
 
           {activeEngine?.url && (
-            <button
-              type="button"
-              onClick={executeSearch}
-              className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs orbit-hover cursor-pointer text-left border-t mt-1"
-              style={{ borderColor: 'var(--glass-border)' }}
-            >
-              <span>
-                {activeEngine.name}：{trimmed}
-              </span>
-              <span className="kbd-chip">↵</span>
-            </button>
+            <div className="pt-1 border-t" style={{ borderColor: 'var(--glass-border)' }}>
+              <button
+                type="button"
+                onClick={executeSearch}
+                className="w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs orbit-hover cursor-pointer text-left"
+              >
+                <span className="truncate">
+                  {activeEngine.name}：{trimmed}
+                </span>
+                <span className="kbd-chip shrink-0">↵</span>
+              </button>
+            </div>
           )}
         </div>
       )}

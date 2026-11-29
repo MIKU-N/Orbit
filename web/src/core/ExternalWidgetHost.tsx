@@ -6,7 +6,10 @@ import { WidgetSurface, getPluginIcon } from '../sdk/primitives';
 import type { PluginManifest, PluginStateRecord } from '../sdk/types';
 
 function readShellCssVars(): Record<string, string> {
-  const shell = document.querySelector('.orbit-shell') || document.documentElement;
+  const shell =
+    document.querySelector('#root .orbit-shell') ||
+    document.querySelector('.orbit-shell') ||
+    document.documentElement;
   const cs = getComputedStyle(shell);
   const rootCs = getComputedStyle(document.documentElement);
   const keys = [
@@ -74,15 +77,37 @@ export function ExternalWidgetHost({
   const renderMode = ext?.renderMode || (entry.endsWith('.mjs') || entry.endsWith('.js') ? 'esm' : 'iframe');
   const assetUrl = `/api/p/${encodeURIComponent(manifest.id)}/assets/${entry}?v=${encodeURIComponent(manifest.version)}_${reloadKey}`;
 
-  const styleManaged = manifest.style?.managed !== false;
-  const hideHeader = Boolean(manifest.style?.hideHeader) || cardless;
+  const styleManaged = (record.style?.managed ?? manifest.style?.managed) !== false;
+  const hideHeader = Boolean(record.style?.hideHeader ?? manifest.style?.hideHeader) || cardless;
   const theme = host.resolvedTheme;
 
   const pushTheme = useCallback(() => {
     const vars = styleManaged ? readShellCssVars() : {};
-    const win = iframeRef.current?.contentWindow;
-    if (win) {
-      win.postMessage(
+    const iframe = iframeRef.current;
+    if (iframe) {
+      // Directly sync color-scheme & transparent canvas on same-origin iframe document
+      // so dark mode never triggers an opaque light canvas due to color-scheme mismatch.
+      try {
+        const doc = iframe.contentDocument;
+        if (doc?.documentElement) {
+          doc.documentElement.style.colorScheme = theme;
+          doc.documentElement.style.backgroundColor = 'transparent';
+          doc.documentElement.dataset.theme = theme;
+          doc.documentElement.dataset.cardless = cardless ? 'true' : 'false';
+          if (styleManaged) {
+            for (const [k, v] of Object.entries(vars)) {
+              doc.documentElement.style.setProperty(k, v);
+            }
+          }
+        }
+        if (doc?.body) {
+          doc.body.style.backgroundColor = 'transparent';
+        }
+      } catch {
+        // cross-origin iframe fallback: rely on postMessage below
+      }
+
+      iframe.contentWindow?.postMessage(
         {
           type: 'orbit:theme',
           theme,
@@ -281,15 +306,15 @@ export function ExternalWidgetHost({
       {!hideHeader && (
         <div className="flex items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
-            <span style={{ color: 'var(--brand)' }}>
+            <span className="inline-flex items-center shrink-0" style={{ color: 'var(--brand)' }}>
               {getPluginIcon(manifest.icon || 'plug', 'w-4 h-4')}
             </span>
-            <span className="font-semibold truncate">{title || manifest.name}</span>
+            <span className="font-semibold truncate leading-snug">{title || manifest.name}</span>
           </div>
           <button
             type="button"
             onClick={() => setReloadKey((k) => k + 1)}
-            className="p-1 rounded-lg orbit-hover cursor-pointer shrink-0"
+            className="p-1 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer shrink-0"
             style={{ color: 'var(--ink-muted)' }}
             title="刷新"
           >

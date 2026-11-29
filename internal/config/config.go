@@ -10,7 +10,10 @@ import (
 )
 
 // Version is the current Orbit release version (overridable via -ldflags).
-var Version = "0.2.0"
+var Version = "0.2.1"
+
+// DefaultMaxClips is the default maximum number of clipboard items retained per user.
+const DefaultMaxClips = 200
 
 // Config holds runtime configuration for Orbit.
 type Config struct {
@@ -20,11 +23,23 @@ type Config struct {
 	TSMaxMB      int64
 	WANMaxMB     int64
 	MaxStorageMB int64
+	MaxClips     int
 	TrustProxy   bool
 	WANHosts     map[string]struct{}
 	JWTSecret    []byte
 	AdminUser    string
 	AdminPass    string
+}
+
+// EffectiveMaxClips returns the effective per-user clipboard limit (>0), or 0 when explicitly unlimited.
+func (c *Config) EffectiveMaxClips() int {
+	if c == nil || c.MaxClips == 0 {
+		return DefaultMaxClips
+	}
+	if c.MaxClips < 0 {
+		return 0
+	}
+	return c.MaxClips
 }
 
 // Load reads configuration from environment variables and ensures data directories exist.
@@ -87,6 +102,7 @@ func Load() (*Config, error) {
 		TSMaxMB:      envLimitMB("ORBIT_TS_MAX_MB", 2048),
 		WANMaxMB:     envLimitMB("ORBIT_WAN_MAX_MB", 100),
 		MaxStorageMB: envLimitMB("ORBIT_MAX_STORAGE_MB", 20480),
+		MaxClips:     envMaxCount("ORBIT_MAX_CLIPS", DefaultMaxClips),
 		TrustProxy:   envBool("ORBIT_TRUST_PROXY", true),
 		WANHosts:     wanHosts,
 		JWTSecret:    secret,
@@ -132,6 +148,24 @@ func envLimitMB(key string, def int64) int64 {
 	}
 	if n <= 0 {
 		return 0
+	}
+	return n
+}
+
+func envMaxCount(key string, def int) int {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v == "" {
+		return def
+	}
+	if v == "0" || v == "unlimited" || v == "none" || v == "off" || v == "false" {
+		return -1
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	if n <= 0 {
+		return -1
 	}
 	return n
 }

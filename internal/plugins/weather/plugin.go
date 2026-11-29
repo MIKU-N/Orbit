@@ -112,7 +112,7 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		Version:        "1.1.0",
 		Description:    "支持中国天气 / 彩云天气数据源、一键直接定位与多日预报自定义",
 		Icon:           "cloud-sun",
-		Tier:           "light",
+		Tier:           "community",
 		Source:         "official",
 		DefaultEnabled: true,
 		Access: plugin.AccessSpec{

@@ -27,6 +27,8 @@ services:
       - ORBIT_TS_MAX_MB=${ORBIT_TS_MAX_MB:-2048}
       - ORBIT_WAN_MAX_MB=${ORBIT_WAN_MAX_MB:-100}
       - ORBIT_MAX_STORAGE_MB=${ORBIT_MAX_STORAGE_MB:-20480}
+      # 剪贴板默认保留上限（置顶条目不参与上限清理；剩余滚动数量 = 上限 - 置顶数；0 表示不限制）
+      - ORBIT_MAX_CLIPS=${ORBIT_MAX_CLIPS:-200}
       # 纯内网直连无反代时建议 false（防止客户端伪造 X-Forwarded-For）；
       # 若前端有 Nginx / Caddy 反代请设为 true
       - ORBIT_TRUST_PROXY=${ORBIT_TRUST_PROXY:-false}

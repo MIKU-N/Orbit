@@ -353,15 +353,15 @@ export function MonitorSettingsPanel({ highlightSection }: SettingsPanelProps) {
         className="space-y-2.5 pt-4 border-t"
       >
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <span className="font-medium text-sm">监控指标</span>
-          <div className="flex items-center gap-2">
-            <span style={{ color: 'var(--ink-muted)' }}>列数</span>
+          <span className="font-medium text-sm leading-none">监控指标</span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="leading-none" style={{ color: 'var(--ink-muted)' }}>列数</span>
             {([2, 3, 4] as const).map((c) => (
               <button
                 key={c}
                 type="button"
                 onClick={() => updateMonitor({ columns: c })}
-                className="px-2 py-0.5 rounded-md cursor-pointer"
+                className="h-6 px-2 rounded-md inline-flex items-center justify-center leading-none cursor-pointer"
                 style={{
                   background: mc.columns === c ? 'var(--brand-solid)' : 'var(--pill-bg)',
                   color: mc.columns === c ? '#fff' : 'var(--ink-muted)',
@@ -370,7 +370,7 @@ export function MonitorSettingsPanel({ highlightSection }: SettingsPanelProps) {
                 {c}列
               </button>
             ))}
-            <span style={{ color: 'var(--ink-muted)' }} className="ml-1">
+            <span style={{ color: 'var(--ink-muted)' }} className="ml-1 leading-none">
               刷新
             </span>
             {([2, 3, 5, 10] as const).map((s) => (
@@ -378,7 +378,7 @@ export function MonitorSettingsPanel({ highlightSection }: SettingsPanelProps) {
                 key={s}
                 type="button"
                 onClick={() => updateMonitor({ refreshSeconds: s })}
-                className="px-2 py-0.5 rounded-md cursor-pointer"
+                className="h-6 px-2 rounded-md inline-flex items-center justify-center leading-none cursor-pointer"
                 style={{
                   background: mc.refreshSeconds === s ? 'var(--brand-solid)' : 'var(--pill-bg)',
                   color: mc.refreshSeconds === s ? '#fff' : 'var(--ink-muted)',

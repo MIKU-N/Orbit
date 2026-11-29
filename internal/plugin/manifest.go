@@ -122,7 +122,7 @@ type Manifest struct {
 	Version        string          `json:"version"`
 	Description    string          `json:"description"`
 	Icon           string          `json:"icon"`
-	Tier           string          `json:"tier"`             // "core" | "light"
+	Tier           string          `json:"tier"`             // "core" | "community"
 	Source         string          `json:"source,omitempty"` // "official" | "external"
 	DefaultEnabled bool            `json:"defaultEnabled"`
 	Access         AccessSpec      `json:"access"`
@@ -134,6 +134,7 @@ type Manifest struct {
 type PluginStateRecord struct {
 	Manifest   Manifest            `json:"manifest"`
 	Enabled    bool                `json:"enabled"`
+	Installed  bool                `json:"installed"`
 	Config     map[string]any      `json:"config"`
 	Visibility *VisibilityOverride `json:"visibility,omitempty"`
 	Style      *StyleOverride      `json:"style,omitempty"`
@@ -150,26 +151,18 @@ func IsValidPluginID(id string) bool {
 }
 
 func NormalizeTier(tier, source string) (string, string) {
-	switch tier {
-	case "core":
-		if source == "" {
-			source = "official"
-		}
-		return "core", source
-	case "light":
-		if source == "" {
-			source = "external"
-		}
-		return "light", source
-	case "builtin":
+	t := strings.ToLower(strings.TrimSpace(tier))
+	s := strings.ToLower(strings.TrimSpace(source))
+	switch t {
+	case "core", "builtin":
 		return "core", "official"
-	case "external":
-		return "light", "external"
+	case "official":
+		return "community", "official"
 	default:
-		if source == "official" {
-			return "light", "official"
+		if s == "official" {
+			return "community", "official"
 		}
-		return "light", "external"
+		return "community", "external"
 	}
 }
 

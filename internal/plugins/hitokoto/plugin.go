@@ -60,7 +60,7 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		Version:        "1.0.0",
 		Description:    "支持在线一言 API 与内置精选文案库，支持自动轮播与点击刷新",
 		Icon:           "quote",
-		Tier:           "light",
+		Tier:           "community",
 		Source:         "official",
 		DefaultEnabled: true,
 		Access: plugin.AccessSpec{

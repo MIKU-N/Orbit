@@ -523,10 +523,10 @@ export function BookmarkDock({
                 />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold truncate flex items-center gap-1.5">
-                    <span className="truncate">{bm.title}</span>
+                    <span className="truncate leading-snug">{bm.title}</span>
                     {bm.shared && (
                       <span
-                        className="px-1.5 py-0.5 rounded text-[10px] font-normal shrink-0"
+                        className="inline-flex items-center justify-center px-1.5 py-[3px] rounded text-[10px] leading-none font-normal shrink-0"
                         style={{ background: 'var(--pill-bg)', color: 'var(--brand)' }}
                       >
                         共享

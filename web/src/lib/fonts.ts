@@ -30,12 +30,12 @@ export const BUILTIN_FONTS: BuiltinFont[] = [
     sample: 'Orbit 星轨 12:45',
     family: `'Noto Sans SC', 'Inter', ${SYSTEM_FALLBACK_FAMILY}`,
     npmCssPaths: [
-      '@fontsource/inter@5.2.5/400.css',
-      '@fontsource/inter@5.2.5/500.css',
-      '@fontsource/inter@5.2.5/600.css',
-      '@fontsource/noto-sans-sc@5.2.5/400.css',
-      '@fontsource/noto-sans-sc@5.2.5/500.css',
-      '@fontsource/noto-sans-sc@5.2.5/700.css',
+      '@fontsource/inter@5.3.0/400.css',
+      '@fontsource/inter@5.3.0/500.css',
+      '@fontsource/inter@5.3.0/600.css',
+      '@fontsource/noto-sans-sc@5.3.1/400.css',
+      '@fontsource/noto-sans-sc@5.3.1/500.css',
+      '@fontsource/noto-sans-sc@5.3.1/700.css',
     ],
   },
   {
@@ -45,8 +45,8 @@ export const BUILTIN_FONTS: BuiltinFont[] = [
     sample: 'Orbit 星轨 12:45',
     family: `'Ubuntu Mono', 'Noto Sans SC', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`,
     npmCssPaths: [
-      '@fontsource/ubuntu-mono@5.2.5/400.css',
-      '@fontsource/ubuntu-mono@5.2.5/700.css',
+      '@fontsource/ubuntu-mono@5.3.0/400.css',
+      '@fontsource/ubuntu-mono@5.3.0/700.css',
     ],
   },
   {
@@ -64,9 +64,9 @@ export const BUILTIN_FONTS: BuiltinFont[] = [
     sample: 'Orbit 星轨 12:45',
     family: `'MiSans', ${SYSTEM_FALLBACK_FAMILY}`,
     npmCssPaths: [
-      'misans@4.0.0/lib/Normal/MiSans-Regular.min.css',
-      'misans@4.0.0/lib/Normal/MiSans-Medium.min.css',
-      'misans@4.0.0/lib/Normal/MiSans-Bold.min.css',
+      'misans@5.0.0/lib/Normal/MiSans-Regular.min.css',
+      'misans@5.0.0/lib/Normal/MiSans-Medium.min.css',
+      'misans@5.0.0/lib/Normal/MiSans-Bold.min.css',
     ],
   },
 ];

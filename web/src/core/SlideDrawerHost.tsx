@@ -84,10 +84,7 @@ export function SlideDrawerHost() {
         className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
         style={{ borderColor: 'var(--glass-border)' }}
       >
-        <div
-          className="flex items-center p-0.5 rounded-xl text-xs overflow-x-auto"
-          style={{ background: 'var(--pill-bg)' }}
-        >
+        <div className="flex items-center gap-1.5 text-xs overflow-x-auto">
           {unlockedDrawers.map((d) => {
             const isSelected = d.drawer.id === current.drawer.id;
             return (
@@ -95,10 +92,13 @@ export function SlideDrawerHost() {
                 key={`${d.pluginId}:${d.drawer.id}`}
                 type="button"
                 onClick={() => host.openDrawer(d.drawer.id)}
-                className="px-2.5 py-1 rounded-lg font-medium cursor-pointer shrink-0 transition-colors"
+                className="h-7 min-w-[72px] px-3 rounded-lg font-medium inline-flex items-center justify-center whitespace-nowrap cursor-pointer shrink-0 transition-all"
                 style={{
-                  background: isSelected ? 'var(--brand-solid)' : 'transparent',
+                  background: isSelected ? 'var(--brand-solid)' : 'var(--pill-bg)',
                   color: isSelected ? '#fff' : 'var(--ink-muted)',
+                  border: isSelected
+                    ? '1px solid transparent'
+                    : '1px solid var(--glass-border)',
                 }}
               >
                 {d.drawer.title}

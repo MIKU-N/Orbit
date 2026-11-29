@@ -8,6 +8,7 @@ import type {
   BookmarkGroup,
   BuiltinLayoutItemId,
   ClipItem,
+  ClipsMeta,
   ConfigField,
   ContributesSpec,
   DrawerContrib,
@@ -50,6 +51,7 @@ export type {
   BookmarkGroup,
   BuiltinLayoutItemId,
   ClipItem,
+  ClipsMeta,
   ConfigField,
   ContributesSpec,
   DrawerContrib,
@@ -250,6 +252,7 @@ export interface HostAPI {
   importBrowserBookmarks: (html: string, groupName: string) => Promise<boolean>;
 
   clips: ClipItem[];
+  clipsMeta: ClipsMeta | null;
   refreshClips: () => Promise<void>;
   markLocalClipCreated: (id: number) => void;
 

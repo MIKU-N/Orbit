@@ -31,18 +31,19 @@ func (k *Kernel) ListPluginRecords(isAdmin bool) []plugin.PluginStateRecord {
 
 	type pluginRowState struct {
 		enabled    bool
+		installed  bool
 		cfg        map[string]any
 		visibility *plugin.VisibilityOverride
 		style      *plugin.StyleOverride
 	}
 	states := make(map[string]pluginRowState)
-	rows, err := k.db.Query(`SELECT plugin_id, enabled, config_json, visibility_json, style_json FROM plugin_states`)
+	rows, err := k.db.Query(`SELECT plugin_id, enabled, installed, config_json, visibility_json, style_json FROM plugin_states`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var id, cfgRaw, visRaw, styleRaw string
-			var en int
-			if err := rows.Scan(&id, &en, &cfgRaw, &visRaw, &styleRaw); err == nil {
+			var en, inst int
+			if err := rows.Scan(&id, &en, &inst, &cfgRaw, &visRaw, &styleRaw); err == nil {
 				var cfgMap map[string]any
 				_ = json.Unmarshal([]byte(cfgRaw), &cfgMap)
 				if cfgMap == nil {
@@ -63,7 +64,8 @@ func (k *Kernel) ListPluginRecords(isAdmin bool) []plugin.PluginStateRecord {
 					}
 				}
 				states[id] = pluginRowState{
-					enabled:    en == 1,
+					enabled:    en == 1 && inst == 1,
+					installed:  inst == 1,
 					cfg:        cfgMap,
 					visibility: visOv,
 					style:      styleOv,
@@ -75,12 +77,17 @@ func (k *Kernel) ListPluginRecords(isAdmin bool) []plugin.PluginStateRecord {
 	buildRecord := func(m plugin.Manifest) plugin.PluginStateRecord {
 		_ = plugin.ValidateManifest(&m)
 		rec := plugin.PluginStateRecord{
-			Manifest: m,
-			Enabled:  m.DefaultEnabled,
-			Config:   map[string]any{},
+			Manifest:  m,
+			Enabled:   m.DefaultEnabled,
+			Installed: true,
+			Config:    map[string]any{},
 		}
 		if st, ok := states[m.ID]; ok {
-			rec.Enabled = st.enabled
+			rec.Installed = st.installed
+			if m.Tier == "core" {
+				rec.Installed = true
+			}
+			rec.Enabled = st.enabled && rec.Installed
 			rec.Visibility = st.visibility
 			rec.Style = st.style
 			if st.visibility != nil {
@@ -175,15 +182,20 @@ func (k *Kernel) handlePatchPlugin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	curEnabled := 1
+	curInstalled := 1
 	curCfgRaw := "{}"
 	curVisRaw := "{}"
 	curStyleRaw := "{}"
 	err := k.db.QueryRow(
-		`SELECT enabled, config_json, visibility_json, style_json FROM plugin_states WHERE plugin_id = ?`,
+		`SELECT enabled, installed, config_json, visibility_json, style_json FROM plugin_states WHERE plugin_id = ?`,
 		id,
-	).Scan(&curEnabled, &curCfgRaw, &curVisRaw, &curStyleRaw)
+	).Scan(&curEnabled, &curInstalled, &curCfgRaw, &curVisRaw, &curStyleRaw)
 	if err != nil && err != sql.ErrNoRows {
 		plugin.WriteErr(w, http.StatusInternalServerError, "database error")
+		return
+	}
+	if curInstalled == 0 {
+		plugin.WriteErr(w, http.StatusBadRequest, "插件尚未安装，请先安装后再配置")
 		return
 	}
 
@@ -245,6 +257,95 @@ func (k *Kernel) handlePatchPlugin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (k *Kernel) handleUninstallPlugin(w http.ResponseWriter, r *http.Request) {
+	u := k.CurrentUser(r)
+	if u.Role != "admin" {
+		plugin.WriteErr(w, http.StatusForbidden, "仅管理员可卸载插件")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !plugin.IsValidPluginID(id) {
+		plugin.WriteErr(w, http.StatusBadRequest, "invalid plugin id")
+		return
+	}
+
+	k.mu.RLock()
+	builtinP, isBuiltin := k.builtins[id]
+	ext, isExternal := k.externals[id]
+	k.mu.RUnlock()
+
+	if isBuiltin {
+		m := builtinP.Manifest()
+		_ = plugin.ValidateManifest(&m)
+		if m.Tier == "core" {
+			plugin.WriteErr(w, http.StatusForbidden, "核心插件不支持卸载")
+			return
+		}
+		if _, err := k.db.Exec(
+			`INSERT INTO plugin_states (plugin_id, enabled, installed, config_json, visibility_json, style_json, updated_at)
+			 VALUES (?, 0, 0, '{}', '{}', '{}', ?)
+			 ON CONFLICT(plugin_id) DO UPDATE SET enabled = 0, installed = 0, config_json = '{}', visibility_json = '{}', style_json = '{}', updated_at = excluded.updated_at`,
+			id, time.Now().UTC(),
+		); err != nil {
+			plugin.WriteErr(w, http.StatusInternalServerError, "database error")
+			return
+		}
+		_, _ = k.db.Exec(`DELETE FROM plugin_kv WHERE plugin_id = ?`, id)
+		plugin.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"plugins": k.ListPluginRecords(true),
+		})
+		return
+	}
+
+	if isExternal {
+		k.removeExternalPlugin(id, ext)
+		plugin.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"plugins": k.ListPluginRecords(true),
+		})
+		return
+	}
+
+	plugin.WriteErr(w, http.StatusNotFound, "插件不存在")
+}
+
+func (k *Kernel) handleInstallOfficialPlugin(w http.ResponseWriter, r *http.Request) {
+	u := k.CurrentUser(r)
+	if u.Role != "admin" {
+		plugin.WriteErr(w, http.StatusForbidden, "仅管理员可安装插件")
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !plugin.IsValidPluginID(id) {
+		plugin.WriteErr(w, http.StatusBadRequest, "invalid plugin id")
+		return
+	}
+
+	k.mu.RLock()
+	_, isBuiltin := k.builtins[id]
+	k.mu.RUnlock()
+	if !isBuiltin {
+		plugin.WriteErr(w, http.StatusNotFound, "官方插件不存在")
+		return
+	}
+
+	if _, err := k.db.Exec(
+		`INSERT INTO plugin_states (plugin_id, enabled, installed, config_json, visibility_json, style_json, updated_at)
+		 VALUES (?, 1, 1, '{}', '{}', '{}', ?)
+		 ON CONFLICT(plugin_id) DO UPDATE SET enabled = 1, installed = 1, updated_at = excluded.updated_at`,
+		id, time.Now().UTC(),
+	); err != nil {
+		plugin.WriteErr(w, http.StatusInternalServerError, "database error")
+		return
+	}
+
+	plugin.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"plugins": k.ListPluginRecords(true),
+	})
+}
+
 // Routes constructs the complete Kernel HTTP handler including all builtin plugins,
 // external lightweight plugins, CORS middleware for LAN access, and the embedded SPA.
 func (k *Kernel) Routes() http.Handler {
@@ -287,9 +388,11 @@ func (k *Kernel) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/assets/{category}/{name}", k.RequireAuth(k.handleDeleteAsset))
 	mux.HandleFunc("POST /api/assets/batch-delete", k.RequireAuth(k.handleBatchDeleteAssets))
 
-	// Plugin Management & Phase 2 External Light Plugin Host Routes
+	// Plugin Management (Core / Official / Community)
 	mux.HandleFunc("GET /api/plugins", k.RequireAuth(k.handleListPlugins))
 	mux.HandleFunc("PATCH /api/plugins/{id}", k.RequireAuth(k.handlePatchPlugin))
+	mux.HandleFunc("DELETE /api/plugins/{id}", k.RequireAuth(k.handleUninstallPlugin))
+	mux.HandleFunc("POST /api/plugins/{id}/install", k.RequireAuth(k.handleInstallOfficialPlugin))
 	mux.HandleFunc("POST /api/plugins/external/install", k.RequireAuth(k.handleInstallExternalPlugin))
 	mux.HandleFunc("POST /api/plugins/external/reload", k.RequireAuth(k.handleReloadExternalPlugins))
 	mux.HandleFunc("DELETE /api/plugins/external/{id}", k.RequireAuth(k.handleDeleteExternalPlugin))

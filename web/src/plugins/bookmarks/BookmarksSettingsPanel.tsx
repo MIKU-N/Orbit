@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Eye,
   FolderInput,
   Loader2,
   Pencil,
@@ -13,7 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { useOrbitHost } from '../../sdk/host';
-import { AppIcon, IconPicker, OrbitSelect, getBookmarkActiveUrl } from '../../sdk/primitives';
+import {
+  AppIcon,
+  CenteredModal,
+  IconPicker,
+  OrbitSelect,
+  getBookmarkActiveUrl,
+} from '../../sdk/primitives';
 import type { Bookmark } from '../../types';
 import type { SettingsPanelProps } from '../../sdk/types';
 
@@ -91,7 +98,8 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
   const [newDraft, setNewDraft] = useState<BookmarkDraft>(() => emptyDraft(0));
   const [savingNew, setSavingNew] = useState(false);
 
-  const [expandedBookmarkId, setExpandedBookmarkId] = useState<number | null>(null);
+  const [editingBookmarkId, setEditingBookmarkId] = useState<number | null>(null);
+  const [cachedModalBookmark, setCachedModalBookmark] = useState<Bookmark | null>(null);
   const [editDraft, setEditDraft] = useState<BookmarkDraft | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -155,11 +163,11 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
       }
       return changed ? next : prev;
     });
-    if (expandedBookmarkId !== null && !bookmarks.some((b) => b.id === expandedBookmarkId)) {
-      setExpandedBookmarkId(null);
+    if (editingBookmarkId !== null && !bookmarks.some((b) => b.id === editingBookmarkId)) {
+      setEditingBookmarkId(null);
       setEditDraft(null);
     }
-  }, [bookmarks, expandedBookmarkId]);
+  }, [bookmarks, editingBookmarkId]);
 
   const filteredBookmarks = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -210,21 +218,20 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
     });
   };
 
-  const openExpandBookmark = (bm: Bookmark) => {
-    if (expandedBookmarkId === bm.id) {
-      setExpandedBookmarkId(null);
-      setEditDraft(null);
-      return;
-    }
+  const openBookmarkModal = (bm: Bookmark) => {
     setCreatingNew(false);
-    setExpandedBookmarkId(bm.id);
+    setCachedModalBookmark(bm);
+    setEditingBookmarkId(bm.id);
     setEditDraft(bm.shared ? null : draftFromBookmark(bm));
+  };
+
+  const closeBookmarkEditModal = () => {
+    setEditingBookmarkId(null);
   };
 
   const handleStartCreate = () => {
     setListExpanded(true);
-    setExpandedBookmarkId(null);
-    setEditDraft(null);
+    setEditingBookmarkId(null);
     const defaultGid =
       filterGroupId !== 'all' && ownGroups.some((g) => g.id === filterGroupId)
         ? filterGroupId
@@ -315,7 +322,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
         },
         bmId,
       );
-      setExpandedBookmarkId(null);
+      setEditingBookmarkId(null);
       setEditDraft(null);
     } catch (e) {
       toast((e as Error).message || '更新书签失败', true);
@@ -377,10 +384,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
   ) => {
     const fetchTargetUrl = draft.lan_url.trim() || draft.ts_url.trim() || draft.wan_url.trim();
     return (
-      <div
-        className="p-3 rounded-xl space-y-2.5"
-        style={{ background: 'var(--code-bg)', border: '1px solid var(--glass-border)' }}
-      >
+      <div className="space-y-2.5">
         <div className="grid sm:grid-cols-2 gap-2">
           <input
             type="text"
@@ -409,29 +413,29 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
           style={inputStyle}
         />
 
-        <div className="grid sm:grid-cols-3 gap-2">
+        <div className="space-y-2">
           <input
             type="text"
             value={draft.lan_url}
             onChange={(e) => setDraft({ ...draft, lan_url: e.target.value })}
-            placeholder="LAN URL"
-            className="h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+            placeholder="内网 URL (LAN)"
+            className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
             style={inputStyle}
           />
           <input
             type="text"
             value={draft.ts_url}
             onChange={(e) => setDraft({ ...draft, ts_url: e.target.value })}
-            placeholder="Tailscale URL"
-            className="h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+            placeholder="Tailscale URL (可选)"
+            className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
             style={inputStyle}
           />
           <input
             type="text"
             value={draft.wan_url}
             onChange={(e) => setDraft({ ...draft, wan_url: e.target.value })}
-            placeholder="WAN URL"
-            className="h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+            placeholder="外网 URL (WAN)"
+            className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
             style={inputStyle}
           />
         </div>
@@ -452,8 +456,8 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
             type="button"
             disabled={saving}
             onClick={onCancel}
-            className="h-7 px-3 rounded-lg cursor-pointer"
-            style={{ background: 'var(--pill-bg)' }}
+            className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+            style={{ background: 'var(--pill-hover)' }}
           >
             取消
           </button>
@@ -461,16 +465,20 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
             type="button"
             disabled={saving || !draft.title.trim()}
             onClick={onSubmit}
-            className="h-7 px-3.5 rounded-lg font-medium text-white flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            className="h-8 px-3.5 rounded-lg font-medium text-white inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
             style={{ background: 'var(--brand-solid)' }}
           >
-            {saving && <Loader2 className="w-3 h-3 animate-spin" />}
+            {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             <span>{saving ? '保存中...' : submitLabel}</span>
           </button>
         </div>
       </div>
     );
   };
+
+  const editingBookmark =
+    editingBookmarkId !== null ? bookmarks.find((b) => b.id === editingBookmarkId) || null : null;
+  const activeModalBookmark = editingBookmark || cachedModalBookmark;
 
   return (
     <>
@@ -509,8 +517,8 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
               ))}
             </div>
             <div className="flex items-center justify-between px-0.5">
-              <span className="font-medium">卡片视图</span>
-              <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              <span className="font-medium leading-4">卡片视图</span>
+              <span className="text-[11px] leading-4" style={{ color: 'var(--ink-muted)' }}>
                 图标 + 简介
               </span>
             </div>
@@ -540,8 +548,8 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
               ))}
             </div>
             <div className="flex items-center justify-between px-0.5">
-              <span className="font-medium">图标视图</span>
-              <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              <span className="font-medium leading-4">图标视图</span>
+              <span className="text-[11px] leading-4" style={{ color: 'var(--ink-muted)' }}>
                 紧凑网格
               </span>
             </div>
@@ -698,7 +706,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
             <button
               type="button"
               onClick={handleStartCreate}
-              className="px-2.5 h-7 rounded-lg text-white font-medium flex items-center gap-1 cursor-pointer"
+              className="px-2.5 h-7 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 leading-none cursor-pointer"
               style={{ background: 'var(--brand-solid)' }}
             >
               <Plus className="w-3.5 h-3.5" />
@@ -707,7 +715,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
             <button
               type="button"
               onClick={() => setListExpanded((v) => !v)}
-              className="px-2.5 h-7 rounded-lg cursor-pointer orbit-hover"
+              className="px-2.5 h-7 rounded-lg inline-flex items-center justify-center leading-none cursor-pointer orbit-hover"
               style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
             >
               {listExpanded ? '收起' : '展开'}
@@ -717,16 +725,6 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
 
         {listExpanded && (
           <div className="space-y-2.5">
-            {creatingNew &&
-              renderDraftForm(
-                newDraft,
-                setNewDraft,
-                savingNew,
-                '添加书签',
-                () => void handleCreateBookmark(),
-                () => setCreatingNew(false),
-              )}
-
             <div className="grid sm:grid-cols-5 gap-2">
               <OrbitSelect
                 size="sm"
@@ -861,7 +859,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
             ) : (
               <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-0.5">
                 {filteredBookmarks.map((bm) => {
-                  const isExpanded = expandedBookmarkId === bm.id;
+                  const isEditing = editingBookmarkId === bm.id;
                   const isSelected = selectedIds.has(bm.id);
                   const activeUrl =
                     getBookmarkActiveUrl(bm, zone) || bm.lan_url || bm.ts_url || bm.wan_url;
@@ -872,7 +870,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                       key={bm.id}
                       className="rounded-xl transition-colors"
                       style={{
-                        background: isExpanded ? 'var(--pill-hover)' : 'var(--pill-bg)',
+                        background: isEditing ? 'var(--pill-hover)' : 'var(--pill-bg)',
                         border: isSelected
                           ? '1px solid var(--brand)'
                           : '1px solid var(--glass-border)',
@@ -888,7 +886,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
 
                         <button
                           type="button"
-                          onClick={() => openExpandBookmark(bm)}
+                          onClick={() => openBookmarkModal(bm)}
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           <AppIcon
@@ -901,38 +899,52 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-medium truncate max-w-[180px]">{bm.title}</span>
+                              <span className="font-medium truncate max-w-[180px] leading-snug">
+                                {bm.title}
+                              </span>
                               <span
-                                className="px-1.5 py-0.5 rounded text-[10px] shrink-0"
+                                className="inline-flex items-center justify-center px-1.5 py-[3px] rounded text-[10px] leading-none shrink-0"
                                 style={{ background: 'var(--track-bg)', color: 'var(--ink-muted)' }}
                               >
                                 {groupLabel}
                               </span>
                               {bm.shared && (
                                 <span
-                                  className="px-1.5 py-0.5 rounded text-[10px] shrink-0"
+                                  className="inline-flex items-center justify-center px-1.5 py-[3px] rounded text-[10px] leading-none shrink-0"
                                   style={{ background: 'rgba(99, 102, 241, 0.16)', color: 'var(--brand)' }}
                                 >
                                   共享
                                 </span>
                               )}
                               {bm.lan_url && (
-                                <span className="px-1 text-[10px] font-mono" style={{ color: 'var(--ok)' }}>
+                                <span
+                                  className="inline-flex items-center px-1 text-[10px] font-mono leading-none"
+                                  style={{ color: 'var(--ok)' }}
+                                >
                                   LAN
                                 </span>
                               )}
                               {bm.ts_url && (
-                                <span className="px-1 text-[10px] font-mono" style={{ color: 'var(--brand)' }}>
+                                <span
+                                  className="inline-flex items-center px-1 text-[10px] font-mono leading-none"
+                                  style={{ color: 'var(--brand)' }}
+                                >
                                   TS
                                 </span>
                               )}
                               {bm.wan_url && (
-                                <span className="px-1 text-[10px] font-mono" style={{ color: 'var(--warn)' }}>
+                                <span
+                                  className="inline-flex items-center px-1 text-[10px] font-mono leading-none"
+                                  style={{ color: 'var(--warn)' }}
+                                >
                                   WAN
                                 </span>
                               )}
                             </div>
-                            <div className="font-mono truncate mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                            <div
+                              className="font-mono truncate mt-0.5 leading-snug"
+                              style={{ color: 'var(--ink-muted)' }}
+                            >
                               {activeUrl ? activeUrl.replace(/^https?:\/\//, '') : '未设置地址'}
                             </div>
                           </div>
@@ -944,7 +956,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                               href={activeUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="p-1.5 rounded-lg orbit-hover opacity-75 hover:opacity-100"
+                              className="p-1.5 rounded-lg orbit-hover opacity-75 hover:opacity-100 inline-flex items-center justify-center"
                               title="打开"
                             >
                               <ExternalLink className="w-3.5 h-3.5" />
@@ -952,13 +964,13 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                           )}
                           <button
                             type="button"
-                            onClick={() => openExpandBookmark(bm)}
-                            className="p-1.5 rounded-lg orbit-hover cursor-pointer"
-                            style={{ color: isExpanded ? 'var(--brand)' : undefined }}
-                            title="编辑"
+                            onClick={() => openBookmarkModal(bm)}
+                            className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
+                            style={{ color: isEditing ? 'var(--brand)' : undefined }}
+                            title={bm.shared ? '查看详情' : '编辑'}
                           >
-                            {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5" />
+                            {bm.shared ? (
+                              <Eye className="w-3.5 h-3.5" />
                             ) : (
                               <Pencil className="w-3.5 h-3.5" />
                             )}
@@ -975,7 +987,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                                     toast((e as Error).message || '删除书签失败', true);
                                   }
                                 }}
-                                className="px-2 py-1 rounded-lg text-[11px] text-white cursor-pointer"
+                                className="h-7 px-2 rounded-lg text-[11px] leading-none text-white inline-flex items-center justify-center cursor-pointer"
                                 style={{ background: 'var(--danger)' }}
                               >
                                 确认
@@ -984,7 +996,7 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(bm.id)}
-                                className="p-1.5 rounded-lg orbit-hover cursor-pointer"
+                                className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                                 style={{ color: 'var(--danger)' }}
                                 title="删除"
                               >
@@ -993,35 +1005,6 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
                             ))}
                         </div>
                       </div>
-
-                      {isExpanded && (
-                        <div className="px-2.5 pb-2.5">
-                          {bm.shared ? (
-                            <div
-                              className="p-2.5 rounded-xl space-y-1 font-mono"
-                              style={{ background: 'var(--code-bg)', color: 'var(--ink-muted)' }}
-                            >
-                              {bm.description && <div>备注：{bm.description}</div>}
-                              {bm.lan_url && <div className="truncate">LAN: {bm.lan_url}</div>}
-                              {bm.ts_url && <div className="truncate">TS: {bm.ts_url}</div>}
-                              {bm.wan_url && <div className="truncate">WAN: {bm.wan_url}</div>}
-                            </div>
-                          ) : (
-                            editDraft &&
-                            renderDraftForm(
-                              editDraft,
-                              setEditDraft,
-                              savingEdit,
-                              '保存修改',
-                              () => void handleSaveEdit(bm.id),
-                              () => {
-                                setExpandedBookmarkId(null);
-                                setEditDraft(null);
-                              },
-                            )
-                          )}
-                        </div>
-                      )}
                     </div>
                   );
                 })}
@@ -1166,6 +1149,135 @@ export function BookmarksSettingsPanel({ highlightSection }: SettingsPanelProps)
           </div>
         )}
       </section>
+      <CenteredModal
+        open={creatingNew}
+        onClose={() => {
+          if (!savingNew) setCreatingNew(false);
+        }}
+        closeOnBackdrop={!savingNew}
+        closeOnEscape={!savingNew}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md max-h-[90vh] overflow-y-auto p-5 space-y-3.5 text-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">新增书签</h3>
+          <button
+            type="button"
+            disabled={savingNew}
+            onClick={() => setCreatingNew(false)}
+            className="p-1 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        {renderDraftForm(
+          newDraft,
+          setNewDraft,
+          savingNew,
+          '添加书签',
+          () => void handleCreateBookmark(),
+          () => setCreatingNew(false),
+        )}
+      </CenteredModal>
+
+      <CenteredModal
+        open={Boolean(editingBookmark)}
+        onClose={() => {
+          if (!savingEdit) closeBookmarkEditModal();
+        }}
+        closeOnBackdrop={!savingEdit}
+        closeOnEscape={!savingEdit}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md max-h-[90vh] overflow-y-auto p-5 space-y-3.5 text-xs"
+      >
+        {activeModalBookmark && (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-sm font-semibold truncate">
+                  {activeModalBookmark.shared ? '共享书签详情' : '编辑书签'}
+                </h3>
+                {activeModalBookmark.shared && (
+                  <span className="kbd-chip" style={{ color: 'var(--brand)' }}>
+                    只读
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={closeBookmarkEditModal}
+                className="p-1 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {activeModalBookmark.shared ? (
+              <div className="space-y-3">
+                <div
+                  className="p-3 rounded-xl flex items-center gap-2.5"
+                  style={{ background: 'var(--pill-bg)' }}
+                >
+                  <AppIcon
+                    icon={activeModalBookmark.icon}
+                    title={activeModalBookmark.title}
+                    color={activeModalBookmark.color || '#6366f1'}
+                    boxClass="w-9 h-9"
+                    iconClass="w-4 h-4"
+                    roundedClass="rounded-xl"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm truncate">
+                      {activeModalBookmark.title}
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      分组：{groupNameMap.get(activeModalBookmark.group_id) || '默认'}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  className="p-3 rounded-xl space-y-1.5 font-mono"
+                  style={{ background: 'var(--code-bg)', color: 'var(--ink-muted)' }}
+                >
+                  {activeModalBookmark.description && (
+                    <div>备注：{activeModalBookmark.description}</div>
+                  )}
+                  {activeModalBookmark.lan_url && (
+                    <div className="break-all">LAN: {activeModalBookmark.lan_url}</div>
+                  )}
+                  {activeModalBookmark.ts_url && (
+                    <div className="break-all">TS: {activeModalBookmark.ts_url}</div>
+                  )}
+                  {activeModalBookmark.wan_url && (
+                    <div className="break-all">WAN: {activeModalBookmark.wan_url}</div>
+                  )}
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={closeBookmarkEditModal}
+                    className="h-8 px-3.5 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                    style={{ background: 'var(--pill-hover)' }}
+                  >
+                    关闭
+                  </button>
+                </div>
+              </div>
+            ) : (
+              editDraft &&
+              renderDraftForm(
+                editDraft,
+                setEditDraft,
+                savingEdit,
+                '保存修改',
+                () => void handleSaveEdit(activeModalBookmark.id),
+                closeBookmarkEditModal,
+              )
+            )}
+          </>
+        )}
+      </CenteredModal>
     </>
   );
 }

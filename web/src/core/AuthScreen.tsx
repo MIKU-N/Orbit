@@ -255,11 +255,11 @@ export function AuthScreen({
           </form>
 
           {initialized && (
-            <div className="pt-3 border-t space-y-2 text-xs" style={{ borderColor: 'var(--glass-border)' }}>
+            <div className="pt-4 border-t space-y-2 text-xs" style={{ borderColor: 'var(--glass-border)' }}>
               <div className="text-center" style={{ color: 'var(--ink-muted)' }}>
                 取件码提取
               </div>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
                 <input
                   type="text"
                   maxLength={8}
@@ -283,7 +283,7 @@ export function AuthScreen({
                   type="button"
                   disabled={shareLoading}
                   onClick={() => void lookupShare(pickupCode)}
-                  className="px-3.5 rounded-xl font-medium cursor-pointer"
+                  className="h-9 px-3.5 rounded-xl font-medium inline-flex items-center justify-center cursor-pointer"
                   style={{ background: 'var(--pill-hover)' }}
                 >
                   {shareLoading ? '...' : '取件'}
@@ -302,7 +302,7 @@ export function AuthScreen({
         open={open}
         onClose={onClose}
         zIndexClass="z-50"
-        panelClassName="w-full max-w-sm p-6 space-y-5"
+        panelClassName="w-full max-w-sm p-6 space-y-4"
       >
         {cardInner}
       </CenteredModal>
@@ -319,7 +319,7 @@ export function AuthScreen({
         style={{ backgroundImage: PRESET_WALLPAPERS[0].bg }}
       />
       <div className="wallpaper-dim" />
-      <div className="relative z-10 w-full max-w-sm glass-strong rounded-3xl p-6 space-y-5 pop-in">
+      <div className="relative z-10 w-full max-w-sm glass-strong rounded-3xl p-6 space-y-4 pop-in">
         {cardInner}
       </div>
     </div>

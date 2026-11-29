@@ -39,7 +39,7 @@ export {
 export function SharedBadge({ label = '管理员共享' }: { label?: string }) {
   return (
     <span
-      className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0"
+      className="inline-flex items-center justify-center px-1.5 py-[3px] rounded-md text-[10px] font-medium leading-none shrink-0"
       style={{
         background: 'rgba(99, 102, 241, 0.14)',
         border: '1px solid rgba(99, 102, 241, 0.28)',
@@ -49,6 +49,19 @@ export function SharedBadge({ label = '管理员共享' }: { label?: string }) {
       {label}
     </span>
   );
+}
+
+export function formatFullDateTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
 }
 
 export function formatUptime(sec: number): string {

@@ -23,6 +23,7 @@ internal/webui/dist/
 # Docs, branding & deploy templates not required for image build
 assets/
 deploy/
+docs/
 docker-compose*.yml
 README.md
 LICENSE

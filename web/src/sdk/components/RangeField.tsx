@@ -59,6 +59,8 @@ export function RangeField({
                   e.preventDefault();
                   commit();
                 } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
                   setDraft(String(value));
                   setEditing(false);
                 }

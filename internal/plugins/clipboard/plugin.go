@@ -96,30 +96,127 @@ func (p *Plugin) RegisterRoutes(r plugin.RouteGroup) {
 	r.HandleCompat("DELETE /api/clips/{id}", p.handleDeleteClip, true)
 }
 
-func (p *Plugin) cleanupExpiredClips() {
-	now := time.Now().UTC()
-	cRows, err := p.host.DB().Query(`SELECT id, image_path FROM clips WHERE expires_at IS NOT NULL AND expires_at <= ?`, now)
-	if err != nil {
-		return
+func (p *Plugin) maxClips() int {
+	if p.host == nil || p.host.Config() == nil {
+		return 200
 	}
-	type item struct {
-		id  int64
-		img string
-	}
-	var list []item
-	for cRows.Next() {
-		var it item
-		if err := cRows.Scan(&it.id, &it.img); err == nil {
-			list = append(list, it)
-		}
-	}
-	cRows.Close()
-	for _, it := range list {
+	return p.host.Config().EffectiveMaxClips()
+}
+
+func (p *Plugin) deleteClipRows(items []struct {
+	id     int64
+	userID int64
+	img    string
+}) {
+	for _, it := range items {
+		_, _ = p.host.DB().Exec(`DELETE FROM shares WHERE kind = 'clip' AND target_id = ? AND user_id = ?`, it.id, it.userID)
+		_, _ = p.host.DB().Exec(`DELETE FROM clips WHERE id = ?`, it.id)
 		if it.img != "" {
 			_ = os.Remove(filepath.Join(p.host.Config().DataDir, "clips", filepath.Base(it.img)))
 		}
-		_, _ = p.host.DB().Exec(`DELETE FROM clips WHERE id = ?`, it.id)
 	}
+}
+
+func (p *Plugin) enforceClipLimit(userID int64) {
+	limit := p.maxClips()
+	if limit <= 0 {
+		return
+	}
+	var pinnedCount int
+	if err := p.host.DB().QueryRow(
+		`SELECT COUNT(*) FROM clips WHERE user_id = ? AND pinned = 1`,
+		userID,
+	).Scan(&pinnedCount); err != nil {
+		return
+	}
+	rollingLimit := limit - pinnedCount
+	if rollingLimit < 0 {
+		rollingLimit = 0
+	}
+
+	rows, err := p.host.DB().Query(
+		`SELECT id, image_path FROM clips
+		 WHERE user_id = ? AND pinned = 0
+		 ORDER BY id DESC
+		 LIMIT -1 OFFSET ?`,
+		userID, rollingLimit,
+	)
+	if err != nil {
+		return
+	}
+	type evictItem struct {
+		id     int64
+		userID int64
+		img    string
+	}
+	var list []struct {
+		id     int64
+		userID int64
+		img    string
+	}
+	for rows.Next() {
+		var it evictItem
+		it.userID = userID
+		if err := rows.Scan(&it.id, &it.img); err == nil {
+			list = append(list, struct {
+				id     int64
+				userID int64
+				img    string
+			}(it))
+		}
+	}
+	rows.Close()
+	p.deleteClipRows(list)
+}
+
+func (p *Plugin) enforceClipLimitAll() {
+	if p.maxClips() <= 0 {
+		return
+	}
+	rows, err := p.host.DB().Query(`SELECT DISTINCT user_id FROM clips`)
+	if err != nil {
+		return
+	}
+	var userIDs []int64
+	for rows.Next() {
+		var uid int64
+		if err := rows.Scan(&uid); err == nil {
+			userIDs = append(userIDs, uid)
+		}
+	}
+	rows.Close()
+	for _, uid := range userIDs {
+		p.enforceClipLimit(uid)
+	}
+}
+
+func (p *Plugin) cleanupExpiredClips() {
+	now := time.Now().UTC()
+	// Pinned clips are exempt from automatic TTL expiration and rolling cap cleanup.
+	cRows, err := p.host.DB().Query(
+		`SELECT id, user_id, image_path FROM clips WHERE pinned = 0 AND expires_at IS NOT NULL AND expires_at <= ?`,
+		now,
+	)
+	if err == nil {
+		var list []struct {
+			id     int64
+			userID int64
+			img    string
+		}
+		for cRows.Next() {
+			var it struct {
+				id     int64
+				userID int64
+				img    string
+			}
+			if err := cRows.Scan(&it.id, &it.userID, &it.img); err == nil {
+				list = append(list, it)
+			}
+		}
+		cRows.Close()
+		p.deleteClipRows(list)
+	}
+	p.enforceClipLimitAll()
 }
 
 func (p *Plugin) handleListClips(w http.ResponseWriter, r *http.Request) {
@@ -135,16 +232,16 @@ func (p *Plugin) handleListClips(w http.ResponseWriter, r *http.Request) {
 		rows, err = p.host.DB().Query(
 			`SELECT id, user_id, kind, content, image_path, device, pinned, expires_at, created_at
 			 FROM clips
-			 WHERE user_id IN (?, ?) AND (expires_at IS NULL OR expires_at > ?)
-			 ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, pinned DESC, id DESC LIMIT 120`,
+			 WHERE user_id IN (?, ?) AND (pinned = 1 OR expires_at IS NULL OR expires_at > ?)
+			 ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, pinned DESC, id DESC`,
 			u.ID, shareOwner, now, u.ID,
 		)
 	} else {
 		rows, err = p.host.DB().Query(
 			`SELECT id, user_id, kind, content, image_path, device, pinned, expires_at, created_at
 			 FROM clips
-			 WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
-			 ORDER BY pinned DESC, id DESC LIMIT 100`,
+			 WHERE user_id = ? AND (pinned = 1 OR expires_at IS NULL OR expires_at > ?)
+			 ORDER BY pinned DESC, id DESC`,
 			u.ID, now,
 		)
 	}
@@ -155,6 +252,8 @@ func (p *Plugin) handleListClips(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	clips := make([]db.Clip, 0)
+	pinnedCount := 0
+	rollingCount := 0
 	for rows.Next() {
 		var c db.Clip
 		var pinnedInt int
@@ -166,10 +265,33 @@ func (p *Plugin) handleListClips(w http.ResponseWriter, r *http.Request) {
 				t := exp.Time
 				c.ExpiresAt = &t
 			}
+			if !c.Shared {
+				if c.Pinned {
+					pinnedCount++
+				} else {
+					rollingCount++
+				}
+			}
 			clips = append(clips, c)
 		}
 	}
-	plugin.WriteJSON(w, http.StatusOK, map[string]any{"clips": clips})
+
+	maxClips := p.maxClips()
+	rollingLimit := 0
+	if maxClips > 0 {
+		rollingLimit = maxClips - pinnedCount
+		if rollingLimit < 0 {
+			rollingLimit = 0
+		}
+	}
+
+	plugin.WriteJSON(w, http.StatusOK, map[string]any{
+		"clips":         clips,
+		"max_clips":     maxClips,
+		"pinned_count":  pinnedCount,
+		"rolling_count": rollingCount,
+		"rolling_limit": rollingLimit,
+	})
 }
 
 func (p *Plugin) notifyClipCreated(userID int64, clip db.Clip, senderPeerID, targetPeerID string) {
@@ -247,6 +369,15 @@ func (p *Plugin) handleCreateClip(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 
+	if limit := p.maxClips(); limit > 0 {
+		var pinnedCount int
+		_ = p.host.DB().QueryRow(`SELECT COUNT(*) FROM clips WHERE user_id = ? AND pinned = 1`, u.ID).Scan(&pinnedCount)
+		if pinnedCount >= limit {
+			plugin.WriteErr(w, http.StatusConflict, "pinned clips reached max limit")
+			return
+		}
+	}
+
 	now := time.Now().UTC()
 	res, err := p.host.DB().Exec(
 		`INSERT INTO clips (user_id, kind, content, image_path, device, pinned, expires_at, created_at)
@@ -258,6 +389,7 @@ func (p *Plugin) handleCreateClip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := res.LastInsertId()
+	p.enforceClipLimit(u.ID)
 	clip := db.Clip{
 		ID: id, UserID: u.ID, Kind: kind, Content: req.Content,
 		Device: device, ExpiresAt: exp, CreatedAt: now,
@@ -268,6 +400,14 @@ func (p *Plugin) handleCreateClip(w http.ResponseWriter, r *http.Request) {
 
 func (p *Plugin) handleUploadClipImage(w http.ResponseWriter, r *http.Request) {
 	u := p.host.Auth().CurrentUser(r)
+	if limit := p.maxClips(); limit > 0 {
+		var pinnedCount int
+		_ = p.host.DB().QueryRow(`SELECT COUNT(*) FROM clips WHERE user_id = ? AND pinned = 1`, u.ID).Scan(&pinnedCount)
+		if pinnedCount >= limit {
+			plugin.WriteErr(w, http.StatusConflict, "pinned clips reached max limit")
+			return
+		}
+	}
 	const maxClipImg = 10 << 20
 	r.Body = http.MaxBytesReader(w, r.Body, maxClipImg+1024)
 	if err := r.ParseMultipartForm(maxClipImg); err != nil {
@@ -352,6 +492,7 @@ func (p *Plugin) handleUploadClipImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := res.LastInsertId()
+	p.enforceClipLimit(u.ID)
 	clip := db.Clip{
 		ID: id, UserID: u.ID, Kind: "image", Content: content,
 		ImagePath: imgURL, Device: device, ExpiresAt: &exp, CreatedAt: now,
@@ -398,11 +539,20 @@ func (p *Plugin) handlePatchClip(w http.ResponseWriter, r *http.Request) {
 		plugin.WriteErr(w, http.StatusBadRequest, "pinned boolean required")
 		return
 	}
-	pinVal := 0
+	var res sql.Result
 	if *req.Pinned {
-		pinVal = 1
+		res, err = p.host.DB().Exec(
+			`UPDATE clips SET pinned = 1, expires_at = NULL WHERE id = ? AND user_id = ?`,
+			id, u.ID,
+		)
+	} else {
+		now := time.Now().UTC()
+		nextExp := now.Add(7 * 24 * time.Hour)
+		res, err = p.host.DB().Exec(
+			`UPDATE clips SET pinned = 0, expires_at = CASE WHEN expires_at IS NULL OR expires_at <= ? THEN ? ELSE expires_at END WHERE id = ? AND user_id = ?`,
+			now, nextExp, id, u.ID,
+		)
 	}
-	res, err := p.host.DB().Exec(`UPDATE clips SET pinned = ? WHERE id = ? AND user_id = ?`, pinVal, id, u.ID)
 	if err != nil {
 		plugin.WriteErr(w, http.StatusInternalServerError, "database error")
 		return
@@ -411,6 +561,7 @@ func (p *Plugin) handlePatchClip(w http.ResponseWriter, r *http.Request) {
 		plugin.WriteErr(w, http.StatusNotFound, "clip not found")
 		return
 	}
+	p.enforceClipLimit(u.ID)
 	p.host.Hub().BroadcastUser(u.ID, "clip_updated", map[string]any{"action": "patched", "id": id})
 	plugin.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -31,10 +31,11 @@ interface DefineLightPluginOptions {
  * management, Day/Night theme adaptation, and cardless mode.
  */
 export function defineLightPlugin(opts: DefineLightPluginOptions): OrbitPlugin {
+  const source = opts.manifest.source || 'official';
   const fullManifest: PluginManifest = {
     ...opts.manifest,
-    tier: 'light',
-    source: opts.manifest.source || 'official',
+    tier: 'community',
+    source,
     style: {
       managed: true,
       supportsCardless: true,

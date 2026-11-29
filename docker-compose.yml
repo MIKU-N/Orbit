@@ -16,6 +16,7 @@ services:
       - ORBIT_TS_MAX_MB=2048
       - ORBIT_WAN_MAX_MB=100
       - ORBIT_MAX_STORAGE_MB=20480
+      - ORBIT_MAX_CLIPS=200
       - ORBIT_TRUST_PROXY=true
       # - ORBIT_WAN_HOSTS=orbit.example.com
       # - ORBIT_ADMIN_USER=admin

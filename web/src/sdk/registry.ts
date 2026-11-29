@@ -12,10 +12,18 @@ import type {
 } from './types';
 
 function normalizeManifest(m: PluginManifest): PluginManifest {
-  const tier = m.tier === 'builtin' ? 'core' : m.tier === 'external' ? 'light' : m.tier;
-  const source =
-    m.source ||
-    (m.tier === 'external' || (tier === 'light' && Boolean(m.external)) ? 'external' : 'official');
+  let tier: 'core' | 'community';
+  let source: 'official' | 'external';
+  if (m.tier === 'core' || m.tier === 'builtin') {
+    tier = 'core';
+    source = 'official';
+  } else if (m.tier === 'official' || (m.source === 'official' && !m.external)) {
+    tier = 'community';
+    source = 'official';
+  } else {
+    tier = 'community';
+    source = 'external';
+  }
   return {
     ...m,
     tier,
@@ -34,7 +42,14 @@ export function mergePluginRecords(
 ): PluginStateRecord[] {
   const byId = new Map<string, PluginStateRecord>();
   for (const r of backendRecords) {
-    byId.set(r.manifest.id, { ...r, manifest: normalizeManifest(r.manifest) });
+    const manifest = normalizeManifest(r.manifest);
+    const installed = manifest.tier === 'core' ? true : r.installed !== false;
+    byId.set(r.manifest.id, {
+      ...r,
+      manifest,
+      installed,
+      enabled: installed && r.enabled,
+    });
   }
 
   const result: PluginStateRecord[] = [];
@@ -49,6 +64,7 @@ export function mergePluginRecords(
       result.push({
         manifest: normalizeManifest(cp.manifest),
         enabled: cp.manifest.defaultEnabled,
+        installed: true,
         config: {},
       });
     }
@@ -56,7 +72,8 @@ export function mergePluginRecords(
 
   for (const r of backendRecords) {
     if (!seen.has(r.manifest.id)) {
-      result.push({ ...r, manifest: normalizeManifest(r.manifest) });
+      const normalized = byId.get(r.manifest.id);
+      if (normalized) result.push(normalized);
     }
   }
 
@@ -87,7 +104,7 @@ export function resolveWidgets(
   const out: ResolvedWidget[] = [];
 
   for (const rec of records) {
-    if (!rec.enabled) continue;
+    if (rec.installed === false || !rec.enabled) continue;
     const m = rec.manifest;
     const widgets = m.contributes.widgets || [];
     if (widgets.length === 0) continue;
@@ -134,7 +151,7 @@ export function resolveDrawers(
   const out: ResolvedDrawer[] = [];
 
   for (const rec of records) {
-    if (!rec.enabled) continue;
+    if (rec.installed === false || !rec.enabled) continue;
     const m = rec.manifest;
     const drawers = m.contributes.drawers || [];
     if (drawers.length === 0) continue;
@@ -170,7 +187,7 @@ export function resolveSettingsTabs(
   const out: ResolvedSettingsTab[] = [];
 
   for (const rec of records) {
-    if (!rec.enabled) continue;
+    if (rec.installed === false || !rec.enabled) continue;
     if (!isAdmin && rec.manifest.access.minRole === 'admin') continue;
     const s = rec.manifest.contributes.settings;
     if (!s) continue;
@@ -202,6 +219,7 @@ export function resolveSharingScopes(records: PluginStateRecord[]): SharingScope
   const seen = new Set<string>(['appearance']);
 
   for (const rec of records) {
+    if (rec.installed === false) continue;
     const sh = rec.manifest.access.sharing;
     if (!sh || !sh.shareable || !sh.scopeKey || seen.has(sh.scopeKey)) continue;
     seen.add(sh.scopeKey);
@@ -231,7 +249,7 @@ export function collectSearchSuggestions(
     .filter((cp) => {
       if (!cp.searchProvider) return false;
       const rec = recMap.get(cp.id);
-      if (!rec?.enabled) return false;
+      if (!rec?.enabled || rec.installed === false) return false;
       if (!isAdmin && rec.manifest.access.minRole === 'admin') return false;
       if (!rec.manifest.contributes.searchProvider?.enabled) return false;
       if (isGuest && (rec.manifest.access.guest.mode === 'hidden' || rec.manifest.access.guest.mode === 'login-prompt')) {

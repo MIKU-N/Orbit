@@ -6,6 +6,7 @@ import {
   OrbitSelect,
   SharedBadge,
   formatBytes,
+  formatFullDateTime,
   formatLimitMB,
   formatSpeed,
 } from '../../sdk/primitives';
@@ -37,13 +38,15 @@ function TransferDrawer() {
       : effectiveZone === 'tailscale'
         ? limits.ts_mb
         : limits.wan_mb);
-  const formatZoneCap = (prefix: string, mb: number) =>
-    mb > 0 ? `${prefix} ≤ ${formatLimitMB(mb)}` : `${prefix} 不限`;
-  const zoneLabel = {
-    lan: formatZoneCap('局域网', effectiveLimitMB),
-    tailscale: formatZoneCap('TS', effectiveLimitMB),
-    wan: formatZoneCap('外网', effectiveLimitMB),
+  const zoneName = {
+    lan: '局域网',
+    tailscale: 'Tailscale',
+    wan: '外网',
   }[effectiveZone];
+  const uploadHintText =
+    effectiveLimitMB > 0
+      ? `${zoneName} · 单文件上限 ${formatLimitMB(effectiveLimitMB)}`
+      : `${zoneName} · 单文件大小不限`;
 
   const peerOptions = [
     { value: '', label: '全部其他设备' },
@@ -54,29 +57,46 @@ function TransferDrawer() {
   ];
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 p-3 gap-3 overflow-y-auto text-xs">
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-medium">局域网 P2P</span>
-          <span className="font-mono text-[11px]" style={{ color: wsConnected ? 'var(--ok)' : 'var(--ink-muted)' }}>
+    <div className="flex-1 flex flex-col min-h-0 px-3 overflow-y-auto text-xs">
+      <input
+        ref={p2pFileInputRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && selectedPeerId) {
+            void host.sendFileP2P(selectedPeerId, f).catch((err) =>
+              host.toast((err as Error).message || 'P2P 直传失败', true),
+            );
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={stagingFileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void host.uploadFiles(e.target.files, {
+              targetPeerId: notifyPeerId || undefined,
+            });
+          }
+          e.target.value = '';
+        }}
+      />
+
+      <div className="py-2 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium leading-4">局域网 P2P</span>
+          <span
+            className="font-mono text-[11px] leading-4"
+            style={{ color: wsConnected ? 'var(--ok)' : 'var(--ink-muted)' }}
+          >
             {peers.length > 0 ? `${peers.length} 台在线` : '暂无在线设备'}
           </span>
         </div>
-
-        <input
-          ref={p2pFileInputRef}
-          type="file"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f && selectedPeerId) {
-              void host.sendFileP2P(selectedPeerId, f).catch((err) =>
-                host.toast((err as Error).message || 'P2P 直传失败', true),
-              );
-            }
-            e.target.value = '';
-          }}
-        />
 
         {peers.length > 0 && (
           <div className="space-y-1.5">
@@ -99,7 +119,7 @@ function TransferDrawer() {
                     setSelectedPeerId(p.peer_id);
                     p2pFileInputRef.current?.click();
                   }}
-                  className="px-2.5 py-1 rounded-lg font-medium text-white shrink-0 cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg font-medium text-white inline-flex items-center justify-center leading-none shrink-0 cursor-pointer"
                   style={{ background: 'var(--brand-solid)' }}
                 >
                   直传
@@ -111,7 +131,7 @@ function TransferDrawer() {
 
         {p2pProgress && (
           <div className="p-2.5 rounded-xl space-y-1.5" style={{ background: 'var(--pill-bg)' }}>
-            <div className="flex justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <span className="truncate">
                 {p2pProgress.direction === 'send' ? '发送：' : '接收：'}
                 {p2pProgress.fileName}
@@ -136,21 +156,33 @@ function TransferDrawer() {
         )}
       </div>
 
-      <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--glass-border)' }}>
+      <div className="pt-2 pb-3 border-t flex flex-col gap-2" style={{ borderColor: 'var(--glass-border)' }}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-medium shrink-0">暂存箱</span>
-            <span className="font-mono text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>
-              {zoneLabel}
-            </span>
+            <span className="font-medium leading-4 shrink-0">暂存箱</span>
+            {filesData && (
+              <span
+                className="font-mono text-[11px] leading-4 truncate"
+                style={{ color: 'var(--ink-muted)' }}
+                title={
+                  filesData.storage_limit > 0
+                    ? '暂存箱总存储容量配额（ORBIT_MAX_STORAGE_MB，设为 0 不限）'
+                    : '暂存箱总存储容量不限'
+                }
+              >
+                {filesData.storage_limit > 0
+                  ? `总空间 ${formatBytes(filesData.storage_used)} / ${formatBytes(filesData.storage_limit)}`
+                  : `已用 ${formatBytes(filesData.storage_used)} · 总空间不限`}
+              </span>
+            )}
           </div>
           <button
             type="button"
             onClick={() => host.openSettings('files')}
-            className="px-2 py-0.5 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer"
+            className="h-6 px-2 rounded-lg inline-flex items-center justify-center gap-1 leading-none shrink-0 cursor-pointer"
             style={{ background: 'var(--pill-hover)', color: 'var(--brand)' }}
           >
-            <FolderOpen className="w-3 h-3" />
+            <FolderOpen className="w-3 h-3 shrink-0" />
             <span>文件管理</span>
           </button>
         </div>
@@ -173,32 +205,14 @@ function TransferDrawer() {
 
         <div
           onClick={() => stagingFileInputRef.current?.click()}
-          className="p-3 rounded-xl border border-dashed text-center space-y-1 cursor-pointer hover:border-[var(--glass-border-hover)]"
+          className="p-3 rounded-xl border border-dashed text-center flex flex-col items-center gap-1 cursor-pointer hover:border-[var(--glass-border-hover)]"
           style={{ borderColor: 'var(--glass-border)', background: 'var(--pill-bg)' }}
         >
-          <input
-            ref={stagingFileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) {
-                void host.uploadFiles(e.target.files, {
-                  targetPeerId: notifyPeerId || undefined,
-                });
-              }
-              e.target.value = '';
-            }}
-          />
-          <Upload className="w-4 h-4 mx-auto opacity-75" />
-          <div className="font-medium">点击或拖入上传</div>
-          {filesData && (
-            <div className="font-mono text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-              {filesData.storage_limit > 0
-                ? `${formatBytes(filesData.storage_used)} / ${formatBytes(filesData.storage_limit)}`
-                : `已用 ${formatBytes(filesData.storage_used)} · 总容量不限`}
-            </div>
-          )}
+          <Upload className="w-4 h-4 opacity-75" />
+          <div className="font-medium leading-snug">点击或拖入上传</div>
+          <div className="font-mono text-[11px] leading-snug" style={{ color: 'var(--ink-muted)' }}>
+            {uploadHintText}
+          </div>
         </div>
 
         {uploadError && (
@@ -213,7 +227,7 @@ function TransferDrawer() {
             <button
               type="button"
               onClick={host.clearUploadError}
-              className="px-2 py-0.5 rounded-md shrink-0 cursor-pointer"
+              className="px-2 py-0.5 rounded-md inline-flex items-center justify-center shrink-0 cursor-pointer"
               style={{ background: 'var(--pill-bg)' }}
             >
               关闭
@@ -223,7 +237,7 @@ function TransferDrawer() {
 
         {uploadProgress !== null && (
           <div className="p-2.5 rounded-xl space-y-1.5" style={{ background: 'var(--pill-bg)' }}>
-            <div className="flex justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <span className="truncate">上传：{uploadProgress.fileName}</span>
               <span className="font-mono shrink-0" style={{ color: 'var(--ok)' }}>
                 {uploadProgress.speedBps > 0 ? `${formatSpeed(uploadProgress.speedBps)} · ` : ''}
@@ -256,14 +270,25 @@ function TransferDrawer() {
                   <span className="truncate">{f.orig_name}</span>
                   {f.shared && <SharedBadge label="共享" />}
                 </div>
-                <div className="font-mono text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                  {formatBytes(f.size_bytes)} · {f.zone.toUpperCase()}
+                <div
+                  className="font-mono text-[11px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  <span>{formatBytes(f.size_bytes)}</span>
+                  <span>·</span>
+                  <span>{f.zone.toUpperCase()}</span>
+                  {f.created_at && (
+                    <>
+                      <span>·</span>
+                      <span className="whitespace-nowrap">{formatFullDateTime(f.created_at)}</span>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <a
                   href={`/api/files/${f.id}/download`}
-                  className="p-1.5 rounded-lg cursor-pointer"
+                  className="orbit-btn-fx p-1.5 rounded-lg cursor-pointer inline-flex items-center justify-center"
                   style={{ background: 'var(--pill-hover)' }}
                   title="下载"
                 >

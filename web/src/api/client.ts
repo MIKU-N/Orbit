@@ -5,6 +5,7 @@ import type {
   Bookmark,
   BookmarkGroup,
   ClipItem,
+  ClipsResponse,
   FilesResponse,
   HitokotoQuote,
   PluginManifest,
@@ -50,6 +51,7 @@ function friendlyErrorMessage(status: number, raw?: string): string {
     'database error': '服务端数据库异常',
     'file not found': '文件不存在或已被删除',
     'clip not found': '剪贴板记录不存在',
+    'pinned clips reached max limit': '已置顶记录已达到剪贴板上限，请先取消部分置顶或删除记录',
     'bookmark not found': '书签不存在',
     'group not found': '分组不存在',
   };
@@ -222,7 +224,7 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
 
-  listClips: () => req<{ clips: ClipItem[] }>('/api/clips'),
+  listClips: () => req<ClipsResponse>('/api/clips'),
   createClip: (content: string, kind?: string, targetPeerId?: string) =>
     req<{ clip: ClipItem }>('/api/clips', {
       method: 'POST',
@@ -627,6 +629,17 @@ export const api = {
     req<{ plugins: PluginStateRecord[] }>('/api/plugins/external/reload', {
       method: 'POST',
     }),
+  uninstallPlugin: (id: string) =>
+    req<{ ok: boolean; plugins: PluginStateRecord[] }>(`/api/plugins/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  installOfficialPlugin: (id: string) =>
+    req<{ ok: boolean; plugins: PluginStateRecord[] }>(
+      `/api/plugins/${encodeURIComponent(id)}/install`,
+      {
+        method: 'POST',
+      },
+    ),
   deleteExternalPlugin: (id: string) =>
     req<{ ok: boolean }>(`/api/plugins/external/${encodeURIComponent(id)}`, {
       method: 'DELETE',

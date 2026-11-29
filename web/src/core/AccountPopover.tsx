@@ -29,26 +29,27 @@ export function AccountPopover({
     <div
       id="accountPanel"
       onClick={(e) => e.stopPropagation()}
-      className="fixed top-16 right-4 sm:right-6 z-40 w-56 max-w-[calc(100vw-2rem)] glass-strong rounded-2xl p-2.5 space-y-1 pop-in text-xs"
+      className="fixed top-16 right-4 sm:right-6 z-40 w-56 max-w-[calc(100vw-2rem)] glass-strong rounded-2xl p-2 space-y-1 pop-in text-xs"
     >
-      <button
-        type="button"
-        onClick={() => {
-          onClose();
-          onOpenSettings('account');
-        }}
-        className="w-full flex items-center gap-2.5 px-2 py-2 border-b text-left orbit-hover rounded-t-xl cursor-pointer transition-colors"
-        style={{ borderColor: 'var(--glass-border)' }}
-        title="账号与头像"
-      >
-        <UserAvatar user={user} sizeClass="w-9 h-9" textClass="text-sm" />
-        <div className="min-w-0">
-          <div className="font-semibold text-sm truncate">{user.username}</div>
-          <div style={{ color: 'var(--ink-muted)' }}>
-            {user.role === 'admin' ? '管理员' : '子账号'}
+      <div className="pb-1 border-b" style={{ borderColor: 'var(--glass-border)' }}>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenSettings('account');
+          }}
+          className="w-full flex items-center gap-2.5 px-2 py-1.5 text-left orbit-hover rounded-xl cursor-pointer transition-colors"
+          title="账号与头像"
+        >
+          <UserAvatar user={user} sizeClass="w-9 h-9" textClass="text-sm" />
+          <div className="min-w-0">
+            <div className="font-semibold text-sm truncate leading-snug">{user.username}</div>
+            <div className="leading-snug" style={{ color: 'var(--ink-muted)' }}>
+              {user.role === 'admin' ? '管理员' : '子账号'}
+            </div>
           </div>
-        </div>
-      </button>
+        </button>
+      </div>
 
       <button
         type="button"
@@ -119,11 +120,11 @@ export function AccountPopover({
         className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 orbit-hover cursor-pointer text-left transition-colors"
       >
         <span className="flex items-center gap-2.5">
-          <Info className="w-4 h-4 opacity-80" />
-          <span>关于</span>
+          <Info className="w-4 h-4 opacity-80 shrink-0" />
+          <span className="leading-none">关于</span>
         </span>
         {version && (
-          <span className="font-mono text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+          <span className="font-mono text-[10px] leading-none" style={{ color: 'var(--ink-muted)' }}>
             v{version}
           </span>
         )}

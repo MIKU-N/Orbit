@@ -16,6 +16,7 @@ import {
   Palette,
   Pencil,
   Plug,
+  Plus,
   RotateCcw,
   Search,
   Sparkles,
@@ -91,8 +92,8 @@ const STATIC_SEARCH_ITEMS: SearchableSettingItem[] = [
   { id: 's-files', tab: 'files', sectionId: 'sec-files', title: '文件管理', desc: '管理快传、壁纸、图标、字体与截图文件', keywords: '文件 管理 上传 预览 重命名 删除 存储 壁纸 图标 字体' },
   { id: 's-layout-vis', tab: 'layout', sectionId: 'sec-layout-vis', title: '组件显示与无卡片模式', desc: '显示开关、无卡片样式与自由排版', keywords: '布局 拖拽 无卡片 透明 时钟 秒数 重置' },
   { id: 's-footer', tab: 'layout', sectionId: 'sec-footer', title: '页脚设置', desc: '页脚文案与带图标的多列链接', keywords: '页脚 底部 footer 链接 图标 胶囊' },
-  { id: 's-plugins-builtin', tab: 'plugins', sectionId: 'sec-plugins-builtin', title: '核心组件', desc: '导航、搜索、监控、剪贴板、快传权限与样式', keywords: '核心 组件 插件 权限 样式 启用 禁用' },
-  { id: 's-plugins-ext', tab: 'plugins', sectionId: 'sec-plugins-external', title: '轻量组件与扩展', desc: '官方轻量组件与外部 .zip 扩展管理', keywords: '轻量 外部 插件 扩展 zip manifest proxy kv' },
+  { id: 's-plugins-builtin', tab: 'plugins', sectionId: 'sec-plugins-builtin', title: 'Core 核心插件', desc: '导航、搜索、监控、剪贴板、快传（不可卸载）', keywords: 'core 核心 组件 插件 权限 样式 启用 禁用' },
+  { id: 's-plugins-ext', tab: 'plugins', sectionId: 'sec-plugins-external', title: 'Community 社区插件', desc: '官方（Official）与外部 .zip / JSON 扩展安装与卸载', keywords: 'community official 社区 官方 外部 插件 扩展 zip manifest proxy kv 时钟 天气 一言 卸载 重装' },
   { id: 's-avatar', tab: 'account', sectionId: 'sec-account-self', title: '头像与密码', desc: '上传裁剪头像与修改密码', keywords: '头像 avatar 密码 安全' },
   { id: 's-token', tab: 'account', sectionId: 'sec-account-token', title: 'API Token', desc: '查看、复制与重置接口令牌', keywords: 'token api 令牌' },
   { id: 's-guest', tab: 'account', sectionId: 'sec-account-guest', title: '游客模式', desc: '允许未登录游客访问公开组件', keywords: '游客 访客 guest' },
@@ -153,12 +154,9 @@ export function SettingsModal() {
   const [extFontName, setExtFontName] = useState('');
   const [extFontUrl, setExtFontUrl] = useState('');
 
-  const [newLinkLabel, setNewLinkLabel] = useState('');
-  const [newLinkUrl, setNewLinkUrl] = useState('');
-  const [newLinkIcon, setNewLinkIcon] = useState('');
-  const [showNewLinkIconPicker, setShowNewLinkIconPicker] = useState(false);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [editingLinkIdx, setEditingLinkIdx] = useState<number | null>(null);
-  const [editLinkDraft, setEditLinkDraft] = useState<FooterLink>({ label: '', url: '', icon: '' });
+  const [linkDraft, setLinkDraft] = useState<FooterLink>({ label: '', url: '', icon: '' });
 
   const [showToken, setShowToken] = useState(false);
   const [confirmRotate, setConfirmRotate] = useState(false);
@@ -207,6 +205,7 @@ export function SettingsModal() {
     setConfirmRotate(false);
     setCustomWpUrl(settings.wallpaperCustom || '');
     setCustomCdnUrl(settings.resourceCdn?.customUrl || '');
+    setLinkModalOpen(false);
     setEditingLinkIdx(null);
   }, [open, settingsInitialTab, settings.wallpaperCustom, settings.resourceCdn?.customUrl]);
 
@@ -323,9 +322,25 @@ export function SettingsModal() {
     onUpdateSettings({ footer: { ...fc, ...patch } });
   };
 
-  const handleAddFooterLink = () => {
-    const label = newLinkLabel.trim();
-    const url = newLinkUrl.trim();
+  const openAddFooterLinkModal = () => {
+    setEditingLinkIdx(null);
+    setLinkDraft({ label: '', url: '', icon: '' });
+    setLinkModalOpen(true);
+  };
+
+  const openEditFooterLinkModal = (idx: number, lk: FooterLink) => {
+    setEditingLinkIdx(idx);
+    setLinkDraft({
+      label: lk.label,
+      url: lk.url,
+      icon: lk.icon || '',
+    });
+    setLinkModalOpen(true);
+  };
+
+  const handleSaveFooterLinkModal = () => {
+    const label = linkDraft.label.trim();
+    const url = linkDraft.url.trim();
     if (!label) {
       onToast('请填写链接名称', true);
       return;
@@ -334,32 +349,17 @@ export function SettingsModal() {
       onToast('请填写有效的 http/https 链接地址', true);
       return;
     }
-    updateFooter({
-      links: [
-        ...fc.links,
-        { label, url, icon: newLinkIcon.trim() || undefined },
-      ],
-    });
-    setNewLinkLabel('');
-    setNewLinkUrl('');
-    setNewLinkIcon('');
-    setShowNewLinkIconPicker(false);
-    onToast('已添加页脚链接');
-  };
-
-  const handleSaveEditFooterLink = (idx: number) => {
-    const label = editLinkDraft.label.trim();
-    const url = editLinkDraft.url.trim();
-    if (!label || (!url.startsWith('http://') && !url.startsWith('https://'))) {
-      onToast('请填写有效的链接名称和 http/https 地址', true);
-      return;
+    const item: FooterLink = { label, url, icon: linkDraft.icon?.trim() || undefined };
+    if (editingLinkIdx !== null) {
+      const next = fc.links.map((lk, i) => (i === editingLinkIdx ? item : lk));
+      updateFooter({ links: next });
+      onToast('已更新页脚链接');
+    } else {
+      updateFooter({ links: [...fc.links, item] });
+      onToast('已添加页脚链接');
     }
-    const next = fc.links.map((lk, i) =>
-      i === idx ? { label, url, icon: editLinkDraft.icon?.trim() || undefined } : lk,
-    );
-    updateFooter({ links: next });
+    setLinkModalOpen(false);
     setEditingLinkIdx(null);
-    onToast('已更新页脚链接');
   };
 
   const handleApplyCustomWallpaper = () => {
@@ -627,7 +627,7 @@ export function SettingsModal() {
           style={{ borderColor: 'var(--glass-border)' }}
         >
           <div className="shrink-0 hidden sm:flex items-center gap-2 sm:w-32">
-            <span className="text-sm font-semibold">设置中心</span>
+            <span className="text-sm font-semibold leading-none">设置中心</span>
             <span className="kbd-chip font-mono text-[10px]">v{host.appVersion}</span>
           </div>
           <div className="flex-1 flex justify-center min-w-0">
@@ -721,7 +721,7 @@ export function SettingsModal() {
             })}
           </aside>
 
-          <div ref={contentScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          <div ref={contentScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             {tab === 'appearance' && (
               <>
                 <section data-section="sec-glass" style={sectionHighlightStyle('sec-glass')} className="space-y-3">
@@ -905,15 +905,15 @@ export function SettingsModal() {
                   className="space-y-3 pt-4 border-t"
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="font-medium text-sm flex items-center gap-1.5">
-                      <TypeIcon className="w-4 h-4" style={{ color: 'var(--brand)' }} />
-                      <span>全局字体</span>
+                    <span className="font-medium text-sm inline-flex items-center gap-1.5">
+                      <TypeIcon className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
+                      <span className="leading-none">全局字体</span>
                       <span className="kbd-chip text-[10px]">
                         {activeCdnBase ? 'CDN 在线加载' : '纯本地模式'}
                       </span>
                     </span>
                     <label
-                      className="px-3 py-1 rounded-lg cursor-pointer text-white flex items-center gap-1.5"
+                      className="orbit-btn-fx h-7 px-3 rounded-lg cursor-pointer text-white inline-flex items-center justify-center gap-1.5 leading-none"
                       style={{ background: 'var(--brand-solid)' }}
                     >
                       {uploadingFont ? (
@@ -1117,10 +1117,10 @@ export function SettingsModal() {
                   className="space-y-3 pt-4 border-t"
                 >
                   <div className="flex items-center justify-between flex-wrap gap-2">
-                    <span className="font-medium text-sm">背景壁纸</span>
+                    <span className="font-medium text-sm leading-none">背景壁纸</span>
                     <div className="flex items-center gap-2 flex-wrap">
                       <label
-                        className="flex items-center gap-1.5 cursor-pointer px-2.5 py-1 rounded-lg"
+                        className="h-7 inline-flex items-center gap-1.5 cursor-pointer px-2.5 rounded-lg leading-none"
                         style={{ background: 'var(--pill-bg)' }}
                       >
                         <input
@@ -1142,13 +1142,13 @@ export function SettingsModal() {
                       <button
                         type="button"
                         onClick={onNextBing}
-                        className="px-2.5 py-1 rounded-lg cursor-pointer orbit-hover"
+                        className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center leading-none cursor-pointer orbit-hover"
                         style={{ background: 'var(--pill-hover)' }}
                       >
                         {bingItems.length > 0 ? '换一张' : '切预设'}
                       </button>
                       <label
-                        className="px-2.5 py-1 rounded-lg cursor-pointer text-white"
+                        className="orbit-btn-fx h-7 px-2.5 rounded-lg inline-flex items-center justify-center leading-none cursor-pointer text-white"
                         style={{ background: 'var(--brand-solid)' }}
                       >
                         上传壁纸
@@ -1195,7 +1195,7 @@ export function SettingsModal() {
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <span className="font-medium">本地壁纸 ({localWps.length})</span>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <label className="flex items-center gap-1.5 cursor-pointer">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer leading-none">
                           <input
                             type="checkbox"
                             checked={settings.localWallpaperRotate}
@@ -1216,7 +1216,7 @@ export function SettingsModal() {
                             key={mins}
                             type="button"
                             onClick={() => onUpdateSettings({ localWallpaperIntervalMin: mins })}
-                            className="px-2 py-0.5 rounded-md cursor-pointer"
+                            className="h-6 px-2 rounded-md inline-flex items-center justify-center leading-none cursor-pointer"
                             style={{
                               background:
                                 settings.localWallpaperIntervalMin === mins
@@ -1235,7 +1235,7 @@ export function SettingsModal() {
                           <button
                             type="button"
                             onClick={onNextLocalWallpaper}
-                            className="px-2.5 py-0.5 rounded-md cursor-pointer orbit-hover"
+                            className="h-6 px-2.5 rounded-md inline-flex items-center justify-center leading-none cursor-pointer orbit-hover"
                             style={{ background: 'var(--pill-hover)' }}
                           >
                             下一张
@@ -1517,13 +1517,30 @@ export function SettingsModal() {
                   </div>
 
                   <div className="space-y-2">
-                    <div style={{ color: 'var(--ink-muted)' }}>自定义链接</div>
-                    {fc.links.map((lk: FooterLink, idx: number) => {
-                      const isEditing = editingLinkIdx === idx;
-                      return (
+                    <div className="flex items-center justify-between gap-2">
+                      <span style={{ color: 'var(--ink-muted)' }}>自定义链接</span>
+                      <button
+                        type="button"
+                        onClick={openAddFooterLinkModal}
+                        className="h-7 px-2.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 leading-none cursor-pointer shrink-0"
+                        style={{ background: 'var(--brand-solid)' }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>添加链接</span>
+                      </button>
+                    </div>
+                    {fc.links.length === 0 ? (
+                      <div
+                        className="px-3 py-3 rounded-xl text-center"
+                        style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
+                      >
+                        暂无页脚自定义链接
+                      </div>
+                    ) : (
+                      fc.links.map((lk: FooterLink, idx: number) => (
                         <div
                           key={`${lk.label}-${idx}`}
-                          className="px-3 py-2 rounded-xl space-y-2"
+                          className="px-3 py-2 rounded-xl"
                           style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -1540,27 +1557,19 @@ export function SettingsModal() {
                               ) : (
                                 <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
                               )}
-                              <span className="font-medium shrink-0">{lk.label}</span>
-                              <span className="font-mono truncate" style={{ color: 'var(--ink-muted)' }}>
+                              <span className="font-medium shrink-0 leading-snug">{lk.label}</span>
+                              <span
+                                className="font-mono truncate leading-snug"
+                                style={{ color: 'var(--ink-muted)' }}
+                              >
                                 {lk.url}
                               </span>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (isEditing) {
-                                    setEditingLinkIdx(null);
-                                  } else {
-                                    setEditingLinkIdx(idx);
-                                    setEditLinkDraft({
-                                      label: lk.label,
-                                      url: lk.url,
-                                      icon: lk.icon || '',
-                                    });
-                                  }
-                                }}
-                                className="p-1 rounded orbit-hover cursor-pointer"
+                                onClick={() => openEditFooterLinkModal(idx, lk)}
+                                className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                                 title="编辑"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
@@ -1568,10 +1577,13 @@ export function SettingsModal() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (editingLinkIdx === idx) setEditingLinkIdx(null);
+                                  if (editingLinkIdx === idx) {
+                                    setLinkModalOpen(false);
+                                    setEditingLinkIdx(null);
+                                  }
                                   updateFooter({ links: fc.links.filter((_, i) => i !== idx) });
                                 }}
-                                className="p-1 rounded orbit-hover cursor-pointer"
+                                className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                                 style={{ color: 'var(--danger)' }}
                                 title="删除"
                               >
@@ -1579,125 +1591,9 @@ export function SettingsModal() {
                               </button>
                             </div>
                           </div>
-
-                          {isEditing && (
-                            <div
-                              className="pt-2 border-t space-y-2"
-                              style={{ borderColor: 'var(--glass-border)' }}
-                            >
-                              <div className="flex gap-2">
-                                <input
-                                  type="text"
-                                  value={editLinkDraft.label}
-                                  onChange={(e) =>
-                                    setEditLinkDraft((p) => ({ ...p, label: e.target.value }))
-                                  }
-                                  placeholder="名称"
-                                  className="w-28 h-8 px-2.5 rounded-lg focus:outline-none"
-                                  style={inputStyle}
-                                />
-                                <input
-                                  type="text"
-                                  value={editLinkDraft.url}
-                                  onChange={(e) =>
-                                    setEditLinkDraft((p) => ({ ...p, url: e.target.value }))
-                                  }
-                                  placeholder="https://..."
-                                  className="flex-1 h-8 px-2.5 rounded-lg font-mono focus:outline-none min-w-0"
-                                  style={inputStyle}
-                                />
-                              </div>
-                              <IconPicker
-                                compact
-                                icon={editLinkDraft.icon || ''}
-                                color="#6366f1"
-                                title={editLinkDraft.label || 'L'}
-                                fetchTargetUrl={editLinkDraft.url}
-                                onChangeIcon={(icon) =>
-                                  setEditLinkDraft((p) => ({ ...p, icon }))
-                                }
-                                onToast={onToast}
-                              />
-                              <div className="flex justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingLinkIdx(null)}
-                                  className="h-7 px-2.5 rounded-lg cursor-pointer"
-                                  style={{ background: 'var(--pill-hover)' }}
-                                >
-                                  取消
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleSaveEditFooterLink(idx)}
-                                  className="h-7 px-3 rounded-lg text-white cursor-pointer"
-                                  style={{ background: 'var(--brand-solid)' }}
-                                >
-                                  保存
-                                </button>
-                              </div>
-                            </div>
-                          )}
                         </div>
-                      );
-                    })}
-
-                    <div
-                      className="p-2.5 rounded-xl space-y-2"
-                      style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
-                    >
-                      <div className="flex gap-2 flex-wrap sm:flex-nowrap">
-                        <input
-                          type="text"
-                          placeholder="链接名称"
-                          value={newLinkLabel}
-                          onChange={(e) => setNewLinkLabel(e.target.value)}
-                          className="w-28 h-8 px-2.5 rounded-lg focus:outline-none"
-                          style={inputStyle}
-                        />
-                        <input
-                          type="text"
-                          placeholder="https://..."
-                          value={newLinkUrl}
-                          onChange={(e) => setNewLinkUrl(e.target.value)}
-                          className="flex-1 h-8 px-2.5 rounded-lg font-mono focus:outline-none min-w-0"
-                          style={inputStyle}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowNewLinkIconPicker((v) => !v)}
-                          className="h-8 px-2.5 rounded-lg cursor-pointer shrink-0 orbit-hover"
-                          style={{
-                            background: newLinkIcon ? 'rgba(99, 102, 241, 0.2)' : 'var(--pill-hover)',
-                            color: newLinkIcon ? 'var(--brand)' : 'var(--ink)',
-                          }}
-                        >
-                          {newLinkIcon ? '已选图标' : '图标'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleAddFooterLink}
-                          className="h-8 px-3 rounded-lg text-white font-medium cursor-pointer shrink-0"
-                          style={{ background: 'var(--brand-solid)' }}
-                        >
-                          + 添加
-                        </button>
-                      </div>
-
-                      {showNewLinkIconPicker && (
-                        <div className="pt-1 border-t" style={{ borderColor: 'var(--glass-border)' }}>
-                          <IconPicker
-                            compact
-                            icon={newLinkIcon}
-                            color="#6366f1"
-                            title={newLinkLabel || 'L'}
-                            fetchTargetUrl={newLinkUrl}
-                            onChangeIcon={setNewLinkIcon}
-                            onToast={onToast}
-                          />
-                        </div>
-                      )}
-                    </div>
+                      ))
+                    )}
                   </div>
                 </section>
               </>
@@ -1972,7 +1868,7 @@ export function SettingsModal() {
 
                               {u.role !== 'admin' && (
                                 <div
-                                  className="flex items-center gap-1.5 flex-wrap pt-1 border-t"
+                                  className="flex items-center gap-1.5 flex-wrap pt-2 border-t"
                                   style={{ borderColor: 'var(--glass-border)' }}
                                 >
                                   <span style={{ color: 'var(--ink-muted)' }}>共享：</span>
@@ -2090,7 +1986,7 @@ export function SettingsModal() {
                 className="space-y-4"
               >
                 <div
-                  className="p-4 rounded-2xl flex flex-col sm:flex-row items-center sm:items-start gap-4"
+                  className="p-4 rounded-2xl flex flex-col sm:flex-row items-center gap-4"
                   style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
                 >
                   <img
@@ -2100,7 +1996,7 @@ export function SettingsModal() {
                   />
                   <div className="min-w-0 flex-1 text-center sm:text-left space-y-1.5">
                     <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
-                      <h3 className="text-base font-semibold">Orbit · 星轨</h3>
+                      <h3 className="text-base font-semibold leading-none">Orbit · 星轨</h3>
                       <span className="kbd-chip font-mono" style={{ color: 'var(--brand)' }}>
                         v{host.appVersion}
                       </span>
@@ -2213,6 +2109,75 @@ export function SettingsModal() {
               </section>
             )}
           </div>
+        </div>
+      </CenteredModal>
+
+      <CenteredModal
+        open={linkModalOpen}
+        onClose={() => setLinkModalOpen(false)}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md p-5 space-y-3.5 text-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">
+            {editingLinkIdx !== null ? '编辑页脚链接' : '添加页脚链接'}
+          </h3>
+          <button
+            type="button"
+            onClick={() => setLinkModalOpen(false)}
+            className="p-1 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2.5">
+          <input
+            type="text"
+            autoFocus
+            value={linkDraft.label}
+            onChange={(e) => setLinkDraft((p) => ({ ...p, label: e.target.value }))}
+            placeholder="链接名称"
+            className="w-full h-8 px-2.5 rounded-lg focus:outline-none"
+            style={inputStyle}
+          />
+          <input
+            type="text"
+            value={linkDraft.url}
+            onChange={(e) => setLinkDraft((p) => ({ ...p, url: e.target.value }))}
+            placeholder="https://..."
+            className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+            style={inputStyle}
+          />
+          <IconPicker
+            compact
+            icon={linkDraft.icon || ''}
+            color="#6366f1"
+            title={linkDraft.label || 'L'}
+            fetchTargetUrl={linkDraft.url}
+            onChangeIcon={(icon) => setLinkDraft((p) => ({ ...p, icon }))}
+            onToast={onToast}
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setLinkModalOpen(false)}
+            className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+            style={{ background: 'var(--pill-hover)' }}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveFooterLinkModal}
+            className="h-8 px-4 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+            style={{ background: 'var(--brand-solid)' }}
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>{editingLinkIdx !== null ? '保存' : '添加'}</span>
+          </button>
         </div>
       </CenteredModal>
 

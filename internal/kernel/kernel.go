@@ -242,21 +242,30 @@ func (k *Kernel) ensurePluginStateRow(m plugin.Manifest) {
 		def = 0
 	}
 	_, _ = k.db.Exec(
-		`INSERT OR IGNORE INTO plugin_states (plugin_id, enabled, config_json, updated_at) VALUES (?, ?, '{}', ?)`,
+		`INSERT OR IGNORE INTO plugin_states (plugin_id, enabled, installed, config_json, updated_at) VALUES (?, ?, 1, '{}', ?)`,
 		m.ID, def, time.Now().UTC(),
 	)
 }
 
+func (k *Kernel) IsPluginInstalled(pluginID string) bool {
+	var inst int
+	err := k.db.QueryRow(`SELECT installed FROM plugin_states WHERE plugin_id = ?`, pluginID).Scan(&inst)
+	if err != nil {
+		return true
+	}
+	return inst == 1
+}
+
 func (k *Kernel) IsPluginEnabled(pluginID string) bool {
-	var en int
-	err := k.db.QueryRow(`SELECT enabled FROM plugin_states WHERE plugin_id = ?`, pluginID).Scan(&en)
+	var en, inst int
+	err := k.db.QueryRow(`SELECT enabled, installed FROM plugin_states WHERE plugin_id = ?`, pluginID).Scan(&en, &inst)
 	if err == sql.ErrNoRows {
 		return true
 	}
 	if err != nil {
 		return true
 	}
-	return en == 1
+	return inst == 1 && en == 1
 }
 
 func (k *Kernel) EffectivePluginAccess(pluginID string) (plugin.AccessSpec, bool) {

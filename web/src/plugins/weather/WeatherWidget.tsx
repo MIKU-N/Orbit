@@ -122,14 +122,14 @@ export function WeatherWidget({
         onClick={() => {
           if (!layoutEditing && !readOnly) onOpenSettings();
         }}
-        cardClassName={`rounded-2xl p-4 min-h-[108px] flex flex-col justify-between gap-2.5 ${
+        cardClassName={`rounded-2xl p-4 min-h-[108px] flex flex-col justify-between gap-2 ${
           readOnly ? 'cursor-default' : 'cursor-pointer'
         }`}
         plainClassName={`px-2 py-2 flex flex-col justify-between gap-2 ${
           readOnly ? 'cursor-default' : 'cursor-pointer'
         }`}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="text-sm sm:text-[15px] font-medium leading-snug break-words line-clamp-2">
               {customCopy}
@@ -139,7 +139,7 @@ export function WeatherWidget({
             <div className="text-2xl sm:text-[26px] font-light tracking-tight tabular-nums leading-none">
               {timeStr}
             </div>
-            <div className="text-[11px] mt-1 tabular-nums" style={{ color: mutedColor }}>
+            <div className="text-[11px] mt-1 tabular-nums leading-none" style={{ color: mutedColor }}>
               {dateStr}
             </div>
           </div>
@@ -150,11 +150,11 @@ export function WeatherWidget({
           style={{ borderColor: dividerColor }}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="shrink-0 weather-float">{iconEl}</span>
-            <span className="font-semibold text-sm tabular-nums shrink-0">
+            <span className="shrink-0 weather-float inline-flex items-center">{iconEl}</span>
+            <span className="font-semibold text-sm tabular-nums leading-none shrink-0">
               {weather ? `${formatTempVal(weather.temp_c, unit)}°` : '--°'}
             </span>
-            <span className="truncate" style={{ color: mutedColor }}>
+            <span className="truncate leading-snug" style={{ color: mutedColor }}>
               {weather ? `${weather.cond} · ${cityDisplay}` : '加载中'}
             </span>
           </div>
@@ -202,11 +202,11 @@ export function WeatherWidget({
             {iconEl}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2 min-w-0">
-              <span className="text-2xl font-semibold tabular-nums shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-2xl font-semibold tabular-nums leading-none shrink-0">
                 {weather ? `${formatTempVal(weather.temp_c, unit)}°` : '--°'}
               </span>
-              <span className="text-xs truncate" style={{ color: mutedColor }}>
+              <span className="text-xs truncate leading-snug" style={{ color: mutedColor }}>
                 {weather ? `${weather.cond} · ${cityDisplay}` : '加载中'}
               </span>
             </div>

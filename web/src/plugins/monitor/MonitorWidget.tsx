@@ -80,7 +80,7 @@ export function MonitorWidget({
       case 'ram':
         return (
           <div key={key} className="px-2.5 py-1.5 rounded-xl space-y-1.5" style={tileStyle}>
-            <div className="flex justify-between gap-1">
+            <div className="flex items-center justify-between gap-1">
               <span style={mutedStyle}>内存</span>
               <span className="font-mono font-semibold">{Math.round(metrics?.ram_percent || 0)}%</span>
             </div>
@@ -99,7 +99,7 @@ export function MonitorWidget({
       case 'disk':
         return (
           <div key={key} className="px-2.5 py-1.5 rounded-xl space-y-1.5" style={tileStyle}>
-            <div className="flex justify-between gap-1">
+            <div className="flex items-center justify-between gap-1">
               <span className="truncate" style={mutedStyle}>
                 {metrics?.disk_mount && metrics.disk_mount !== '/' ? metrics.disk_mount : '存储'}
               </span>
@@ -120,7 +120,7 @@ export function MonitorWidget({
       case 'swap':
         return (
           <div key={key} className="px-2.5 py-1.5 rounded-xl space-y-1.5" style={tileStyle}>
-            <div className="flex justify-between gap-1">
+            <div className="flex items-center justify-between gap-1">
               <span style={mutedStyle}>Swap</span>
               <span className="font-mono font-semibold">
                 {metrics && metrics.swap_total_bytes > 0 ? `${Math.round(metrics.swap_percent)}%` : '—'}
@@ -211,7 +211,7 @@ export function MonitorWidget({
           <span className="font-medium truncate">{displayTitle}</span>
           {config.showLanIP && (metrics?.lan_ip || metrics?.tailscale_ip) && (
             <span
-              className="font-mono px-1.5 py-0.5 rounded-md truncate hidden sm:inline"
+              className="font-mono px-1.5 py-[3px] rounded-md leading-none truncate hidden sm:inline-flex items-center"
               style={{
                 background: cardless ? 'rgba(255,255,255,0.14)' : 'var(--pill-bg)',
                 color: cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)',

@@ -656,7 +656,7 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 	}, nil, "", "")
 	memberCookies := rr.Result().Cookies()
 
-	// 1. Verify 5 core + 3 light official plugins
+	// 1. Verify 5 core + 3 community(official) plugins (all installed by default)
 	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, adminCookies, "", "")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("list plugins got %d", rr.Code)
@@ -665,13 +665,16 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 		Plugins []plugin.PluginStateRecord `json:"plugins"`
 	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &pRes)
-	coreCount, lightCount := 0, 0
+	coreCount, communityOfficialCount := 0, 0
 	for _, rec := range pRes.Plugins {
+		if !rec.Installed {
+			t.Fatalf("expected plugin %s to be installed by default", rec.Manifest.ID)
+		}
 		switch rec.Manifest.Tier {
 		case "core":
 			coreCount++
-		case "light":
-			lightCount++
+		case "community":
+			communityOfficialCount++
 		default:
 			t.Fatalf("unexpected plugin tier %q for %s", rec.Manifest.Tier, rec.Manifest.ID)
 		}
@@ -679,8 +682,34 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 			t.Fatalf("expected official source for %s, got %q", rec.Manifest.ID, rec.Manifest.Source)
 		}
 	}
-	if coreCount != 5 || lightCount != 3 {
-		t.Fatalf("expected 5 core + 3 light plugins, got core=%d light=%d", coreCount, lightCount)
+	if coreCount != 5 || communityOfficialCount != 3 {
+		t.Fatalf("expected 5 core + 3 community(official) plugins, got core=%d community=%d", coreCount, communityOfficialCount)
+	}
+
+	// 1b. Core plugins cannot be uninstalled; official plugins can be uninstalled & reinstalled
+	rr = doJSONReq(t, h, http.MethodDelete, "/api/plugins/orbit.bookmarks", nil, adminCookies, "", "")
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when uninstalling core plugin, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodDelete, "/api/plugins/orbit.hitokoto", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 when uninstalling official plugin, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, adminCookies, "", "")
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for uninstalled official plugin route, got %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/orbit.hitokoto", map[string]any{"enabled": true}, adminCookies, "", "")
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 patching uninstalled official plugin, got %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/orbit.hitokoto/install", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 reinstalling official plugin, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 after reinstalling official plugin, got %d: %s", rr.Code, rr.Body.String())
 	}
 
 	// 2. Visibility + Style overrides on hitokoto

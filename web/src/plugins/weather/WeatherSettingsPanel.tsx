@@ -475,8 +475,8 @@ export function WeatherSettingsPanel({ highlightSection }: SettingsPanelProps) {
                 </div>
               </div>
               <div className="flex items-center justify-between px-0.5">
-                <span className="font-medium">经典预报</span>
-                <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                <span className="font-medium leading-4">经典预报</span>
+                <span className="text-[11px] leading-4" style={{ color: 'var(--ink-muted)' }}>
                   实况 + 预报
                 </span>
               </div>
@@ -510,8 +510,8 @@ export function WeatherSettingsPanel({ highlightSection }: SettingsPanelProps) {
                 </div>
               </div>
               <div className="flex items-center justify-between px-0.5">
-                <span className="font-medium">文案时钟</span>
-                <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                <span className="font-medium leading-4">文案时钟</span>
+                <span className="text-[11px] leading-4" style={{ color: 'var(--ink-muted)' }}>
                   标语 + 时间
                 </span>
               </div>

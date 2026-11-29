@@ -279,6 +279,17 @@ export interface ClipItem {
   created_at: string;
 }
 
+export interface ClipsMeta {
+  max_clips: number;
+  pinned_count: number;
+  rolling_count: number;
+  rolling_limit: number;
+}
+
+export interface ClipsResponse extends ClipsMeta {
+  clips: ClipItem[];
+}
+
 export interface StagedFile {
   id: number;
   user_id: number;
@@ -549,7 +560,7 @@ export interface PluginManifest {
   version: string;
   description: string;
   icon: string;
-  tier: 'core' | 'light' | 'builtin' | 'external';
+  tier: 'core' | 'official' | 'community' | 'light' | 'builtin' | 'external';
   source?: 'official' | 'external';
   defaultEnabled: boolean;
   access: AccessSpec;
@@ -561,6 +572,7 @@ export interface PluginManifest {
 export interface PluginStateRecord {
   manifest: PluginManifest;
   enabled: boolean;
+  installed?: boolean;
   config: Record<string, unknown>;
   visibility?: PluginVisibilityOverride;
   style?: PluginStyleOverride;

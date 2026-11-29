@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Download,
   Loader2,
   PackagePlus,
   Plug,
@@ -10,10 +11,11 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useOrbitHost } from '../sdk/host';
-import { OrbitSelect, getPluginIcon } from '../sdk/primitives';
+import { CenteredModal, OrbitSelect, getPluginIcon } from '../sdk/primitives';
 import type {
   PluginManifest,
   PluginStateRecord,
@@ -27,7 +29,7 @@ const SAMPLE_PING_MANIFEST: PluginManifest = {
   version: '2.0.0',
   description: '官方示例扩展：集成内网代理探测、延迟曲线、KV 备注标签与 Orbit 全局样式画廊（昼夜/圆角/字体/无卡片全联动）。',
   icon: 'activity',
-  tier: 'light',
+  tier: 'community',
   source: 'external',
   defaultEnabled: true,
   access: {
@@ -80,8 +82,53 @@ const SAMPLE_PING_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
+<meta name="color-scheme" content="dark light" />
 <style>
   *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    color-scheme: dark light;
+    --ink: #f8fafc;
+    --ink-muted: rgba(241, 245, 249, 0.68);
+    --ink-subtle: rgba(241, 245, 249, 0.44);
+    --hero-ink: #ffffff;
+    --hero-ink-muted: rgba(255, 255, 255, 0.84);
+    --hero-shadow: 0 2px 14px rgba(0, 0, 0, 0.42);
+    --pill-bg: rgba(255, 255, 255, 0.085);
+    --pill-hover: rgba(255, 255, 255, 0.16);
+    --hover-bg: rgba(255, 255, 255, 0.1);
+    --input-bg: rgba(255, 255, 255, 0.085);
+    --code-bg: rgba(0, 0, 0, 0.28);
+    --track-bg: rgba(255, 255, 255, 0.14);
+    --glass-border: rgba(255, 255, 255, 0.16);
+    --glass-border-hover: rgba(255, 255, 255, 0.34);
+    --brand: #818cf8;
+    --brand-solid: #6366f1;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --danger: #f87171;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --ink: #0f172a;
+    --ink-muted: rgba(15, 23, 42, 0.65);
+    --ink-subtle: rgba(15, 23, 42, 0.45);
+    --pill-bg: rgba(15, 23, 42, 0.055);
+    --pill-hover: rgba(15, 23, 42, 0.11);
+    --hover-bg: rgba(15, 23, 42, 0.075);
+    --input-bg: rgba(255, 255, 255, 0.56);
+    --code-bg: rgba(15, 23, 42, 0.065);
+    --track-bg: rgba(15, 23, 42, 0.12);
+    --glass-border: rgba(15, 23, 42, 0.11);
+    --glass-border-hover: rgba(15, 23, 42, 0.24);
+    --brand: #4f46e5;
+    --brand-solid: #4f46e5;
+    --ok: #059669;
+    --warn: #d97706;
+    --danger: #dc2626;
+  }
   html, body {
     margin: 0; padding: 0; background: transparent;
     color: var(--ink, #f8fafc);
@@ -138,7 +185,11 @@ const SAMPLE_PING_HTML = `<!doctype html>
     padding: 4px 10px;
     border-radius: max(4px, calc(var(--radius-sm, 8px) - 2px));
     font-size: 11px;
+    line-height: 1.2;
     font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
     transition: background-color 180ms ease, color 180ms ease, transform 120ms ease;
   }
@@ -151,11 +202,13 @@ const SAMPLE_PING_HTML = `<!doctype html>
 
   /* Badges & Chips */
   .badge {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 2px 8px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    padding: 3px 8px;
     border-radius: 999px;
     font-size: 10.5px;
+    line-height: 1.15;
     font-weight: 500;
+    color: var(--ink, #f8fafc);
     background: var(--pill-bg, rgba(255,255,255,0.085));
     border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
     transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease;
@@ -219,6 +272,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
     border-radius: var(--radius-sm, 8px);
     padding: 6px 11px;
     font-size: 11.5px;
+    line-height: 1.2;
     font-weight: 500;
     cursor: pointer;
     border: 1px solid transparent;
@@ -268,12 +322,14 @@ const SAMPLE_PING_HTML = `<!doctype html>
   }
 
   .chip {
+    display: inline-flex; align-items: center; justify-content: center;
     border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
     background: var(--pill-bg, rgba(255,255,255,0.08));
     color: var(--ink-muted, rgba(241,245,249,0.72));
     border-radius: 999px;
-    padding: 2px 8px;
+    padding: 3px 8px;
     font-size: 10.5px;
+    line-height: 1.15;
     cursor: pointer;
     transition: all 160ms ease;
   }
@@ -317,7 +373,8 @@ const SAMPLE_PING_HTML = `<!doctype html>
     border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
   }
   .kbd {
-    display: inline-block; padding: 1px 6px; font-size: 10.5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 2px 6px; font-size: 10.5px; line-height: 1.15;
     border-radius: max(4px, calc(var(--radius-sm, 8px) * 0.75));
     background: var(--code-bg, rgba(0,0,0,0.24));
     border: 1px solid var(--glass-border, rgba(255,255,255,0.16));
@@ -685,6 +742,7 @@ const SAMPLE_PING_HTML = `<!doctype html>
       if (d.type === 'orbit:theme') {
         if (d.theme) {
           document.documentElement.dataset.theme = d.theme;
+          document.documentElement.style.colorScheme = d.theme;
           envTheme.textContent = d.theme === 'light' ? '白天' : '夜间';
         }
         if (typeof d.cardless === 'boolean') {
@@ -738,7 +796,7 @@ const SAMPLE_ESM_MANIFEST: PluginManifest = {
   version: '1.0.0',
   description: '零 iframe 原生 ESM 微件示例：直接挂载到宿主 DOM，自动继承毛玻璃、昼夜主题与无卡片样式。',
   icon: 'palette',
-  tier: 'light',
+  tier: 'community',
   source: 'external',
   defaultEnabled: true,
   access: {
@@ -777,28 +835,28 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
     const isLight = state.theme === 'light';
     const cardless = Boolean(state.cardless);
     el.innerHTML = \`
-      <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;">
+      <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;color:\${cardless ? 'var(--hero-ink)' : 'var(--ink)'};">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <span style="font-weight:600;">原生 ESM 渲染</span>
+          <span style="font-weight:600;line-height:1.2;">原生 ESM 渲染</span>
           <span class="kbd-chip">\${isLight ? '白天' : '夜间'} · \${cardless ? '无卡片' : '卡片'}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
             <div style="font-size:15px;font-weight:700;color:var(--brand);" class="font-mono">\${count}</div>
-            <div style="font-size:10px;color:var(--ink-muted);">KV 计数</div>
+            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">KV 计数</div>
           </div>
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
             <div style="font-size:15px;font-weight:700;color:var(--ok);" class="font-mono">\${String(ctx.zone || 'lan').toUpperCase()}</div>
-            <div style="font-size:10px;color:var(--ink-muted);">当前网络</div>
+            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">当前网络</div>
           </div>
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
             <div style="font-size:15px;font-weight:700;color:var(--warn);" class="font-mono">ESM</div>
-            <div style="font-size:10px;color:var(--ink-muted);">零沙箱开销</div>
+            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">零沙箱开销</div>
           </div>
         </div>
-        <div style="display:flex;gap:6px;">
-          <button data-act="inc" style="flex:1;padding:6px 10px;border-radius:var(--radius-sm);background:var(--brand-solid);color:#fff;font-weight:500;cursor:pointer;">+1 并持久化</button>
-          <button data-act="reset" style="padding:6px 10px;border-radius:var(--radius-sm);background:var(--pill-hover);border:1px solid var(--glass-border);cursor:pointer;">归零</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button data-act="inc" style="flex:1;padding:6px 10px;border-radius:var(--radius-sm);background:var(--brand-solid);color:#fff;font-weight:500;line-height:1.2;cursor:pointer;">+1 并持久化</button>
+          <button data-act="reset" style="padding:6px 10px;border-radius:var(--radius-sm);background:var(--pill-hover);color:var(--ink);border:1px solid var(--glass-border);line-height:1.2;cursor:pointer;">归零</button>
         </div>
       </div>
     \`;
@@ -832,19 +890,15 @@ interface PolicyDraft {
 }
 
 function isCorePlugin(rec: PluginStateRecord): boolean {
-  if (rec.manifest.tier === 'core') return true;
-  if (rec.manifest.tier === 'light' || rec.manifest.tier === 'external') return false;
-  return [
-    'orbit.bookmarks',
-    'orbit.search',
-    'orbit.monitor',
-    'orbit.clipboard',
-    'orbit.transfer',
-  ].includes(rec.manifest.id);
+  return rec.manifest.tier === 'core' || rec.manifest.tier === 'builtin';
+}
+
+function isOfficialPlugin(rec: PluginStateRecord): boolean {
+  return rec.manifest.source === 'official' && !rec.manifest.external;
 }
 
 function isExternalPlugin(rec: PluginStateRecord): boolean {
-  return rec.manifest.source === 'external' || rec.manifest.tier === 'external';
+  return !isCorePlugin(rec) && !isOfficialPlugin(rec);
 }
 
 function effectiveMinRole(rec: PluginStateRecord): 'public' | 'user' | 'admin' {
@@ -875,13 +929,35 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
   const [customHtml, setCustomHtml] = useState('');
 
   const [editingCfgId, setEditingCfgId] = useState<string | null>(null);
+  const [cachedCfgRec, setCachedCfgRec] = useState<PluginStateRecord | null>(null);
   const [cfgDraft, setCfgDraft] = useState<Record<string, unknown>>({});
 
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null);
+  const [cachedPolicyRec, setCachedPolicyRec] = useState<PluginStateRecord | null>(null);
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft | null>(null);
 
   const corePlugins = host.plugins.filter((p) => isCorePlugin(p));
-  const lightPlugins = host.plugins.filter((p) => !isCorePlugin(p));
+  const communityPlugins = host.plugins.filter(
+    (p) => !isCorePlugin(p) && p.installed !== false,
+  );
+  const uninstalledOfficialPlugins = host.plugins.filter(
+    (p) => !isCorePlugin(p) && isOfficialPlugin(p) && p.installed === false,
+  );
+
+  const editingPolicyRec = editingPolicyId
+    ? host.plugins.find((p) => p.manifest.id === editingPolicyId) || null
+    : null;
+  const editingCfgRec = editingCfgId
+    ? host.plugins.find((p) => p.manifest.id === editingCfgId) || null
+    : null;
+
+  useEffect(() => {
+    if (editingPolicyRec) setCachedPolicyRec(editingPolicyRec);
+  }, [editingPolicyRec]);
+
+  useEffect(() => {
+    if (editingCfgRec) setCachedCfgRec(editingCfgRec);
+  }, [editingCfgRec]);
 
   const handleToggle = async (rec: PluginStateRecord) => {
     if (!host.isAdmin) {
@@ -897,13 +973,9 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
   };
 
   const handleOpenPolicy = (rec: PluginStateRecord) => {
-    if (editingPolicyId === rec.manifest.id) {
-      setEditingPolicyId(null);
-      setPolicyDraft(null);
-      return;
-    }
     setEditingCfgId(null);
     setEditingPolicyId(rec.manifest.id);
+    setCachedPolicyRec(rec);
     setPolicyDraft({
       minRole: effectiveMinRole(rec),
       guestMode: effectiveGuestMode(rec),
@@ -911,6 +983,10 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
       cardless: rec.style?.cardless ?? rec.manifest.style?.defaultCardless ?? false,
       hideHeader: rec.style?.hideHeader ?? rec.manifest.style?.hideHeader ?? false,
     });
+  };
+
+  const closePolicyModal = () => {
+    setEditingPolicyId(null);
   };
 
   const handleSavePolicy = async (rec: PluginStateRecord) => {
@@ -928,19 +1004,13 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
       };
       await host.updatePluginPolicy(rec.manifest.id, { visibility, style });
       setEditingPolicyId(null);
-      setPolicyDraft(null);
     } finally {
       setBusyId(null);
     }
   };
 
   const handleOpenConfig = (rec: PluginStateRecord) => {
-    if (editingCfgId === rec.manifest.id) {
-      setEditingCfgId(null);
-      return;
-    }
     setEditingPolicyId(null);
-    setPolicyDraft(null);
     const base: Record<string, unknown> = { ...(rec.config || {}) };
     for (const f of rec.manifest.external?.configFields || []) {
       if (base[f.key] === undefined && f.defaultValue !== undefined) {
@@ -948,7 +1018,12 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
       }
     }
     setCfgDraft(base);
+    setCachedCfgRec(rec);
     setEditingCfgId(rec.manifest.id);
+  };
+
+  const closeCfgModal = () => {
+    setEditingCfgId(null);
   };
 
   const handleSaveConfig = async (id: string) => {
@@ -1022,11 +1097,24 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
   const handleUninstall = async (rec: PluginStateRecord) => {
     setBusyId(rec.manifest.id);
     try {
-      await api.deleteExternalPlugin(rec.manifest.id);
+      await api.uninstallPlugin(rec.manifest.id);
       await host.refreshPlugins();
       host.toast(`已卸载：${rec.manifest.name}`);
     } catch (e) {
       host.toast((e as Error).message || '卸载失败', true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleInstallOfficial = async (rec: PluginStateRecord) => {
+    setBusyId(rec.manifest.id);
+    try {
+      await api.installOfficialPlugin(rec.manifest.id);
+      await host.refreshPlugins();
+      host.toast(`已重新安装：${rec.manifest.name}`);
+    } catch (e) {
+      host.toast((e as Error).message || '安装失败', true);
     } finally {
       setBusyId(null);
     }
@@ -1048,34 +1136,20 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
   const renderCard = (rec: PluginStateRecord) => {
     const m = rec.manifest;
     const isBusy = busyId === m.id;
-    const external = isExternalPlugin(rec);
+    const isCore = isCorePlugin(rec);
+    const isOfficialBadge = !isCore && isOfficialPlugin(rec);
+    const canUninstall = !isCore;
     const fields = m.external?.configFields || [];
     const effRole = effectiveMinRole(rec);
-    const hasWidgets = Boolean(m.contributes.widgets?.length);
-    const supportsCardless = m.style?.supportsCardless !== false && hasWidgets;
-    const canBePublic = Boolean(m.access.allowPublic || m.access.minRole === 'public');
-
-    const roleOptions = [
-      ...(canBePublic ? [{ value: 'public', label: '所有人（含游客）' }] : []),
-      { value: 'user', label: '仅登录账号' },
-      { value: 'admin', label: '仅管理员' },
-    ];
-
-    const guestOptions = [
-      ...(canBePublic ? [{ value: 'full', label: '游客可用' }] : []),
-      ...(canBePublic ? [{ value: 'readonly', label: '游客只读' }] : []),
-      { value: 'login-prompt', label: '提示登录' },
-      { value: 'hidden', label: '对游客隐藏' },
-    ];
 
     return (
       <div
         key={m.id}
-        className="p-3 rounded-xl space-y-2.5"
+        className="p-3 rounded-xl"
         style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <span
               className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
               style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
@@ -1084,7 +1158,19 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
             </span>
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="font-medium text-xs">{m.name}</span>
+                <span className="font-medium text-xs leading-snug">{m.name}</span>
+                {isOfficialBadge && (
+                  <span
+                    className="kbd-chip font-medium"
+                    style={{
+                      color: 'var(--brand)',
+                      borderColor: 'rgba(99, 102, 241, 0.35)',
+                      background: 'rgba(99, 102, 241, 0.14)',
+                    }}
+                  >
+                    Official
+                  </span>
+                )}
                 {!rec.enabled && (
                   <span
                     className="kbd-chip"
@@ -1098,13 +1184,12 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
                   </span>
                 )}
                 <span className="kbd-chip">{roleLabel(effRole)}</span>
-                {external && <span className="kbd-chip">外部</span>}
                 {(rec.style?.managed ?? m.style?.managed ?? true) && (
                   <span className="kbd-chip">全局样式</span>
                 )}
               </div>
               {m.description && (
-                <div className="text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>
+                <div className="text-[11px] truncate leading-snug" style={{ color: 'var(--ink-muted)' }}>
                   {m.description}
                 </div>
               )}
@@ -1116,7 +1201,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
               <button
                 type="button"
                 onClick={() => handleOpenPolicy(rec)}
-                className="px-2 py-1 rounded-lg flex items-center gap-1 cursor-pointer orbit-hover"
+                className="h-7 px-2 rounded-lg inline-flex items-center justify-center gap-1 leading-none cursor-pointer orbit-hover"
                 style={{
                   background: editingPolicyId === m.id ? 'var(--brand-solid)' : 'var(--pill-hover)',
                   color: editingPolicyId === m.id ? '#fff' : 'var(--ink)',
@@ -1131,20 +1216,23 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
               <button
                 type="button"
                 onClick={() => handleOpenConfig(rec)}
-                className="px-2 py-1 rounded-lg cursor-pointer orbit-hover"
-                style={{ background: 'var(--pill-hover)' }}
+                className="h-7 px-2 rounded-lg inline-flex items-center justify-center leading-none cursor-pointer orbit-hover"
+                style={{
+                  background: editingCfgId === m.id ? 'var(--brand-solid)' : 'var(--pill-hover)',
+                  color: editingCfgId === m.id ? '#fff' : 'var(--ink)',
+                }}
               >
                 配置
               </button>
             )}
-            {host.isAdmin && external && (
+            {host.isAdmin && canUninstall && (
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => void handleUninstall(rec)}
-                className="p-1.5 rounded-lg orbit-hover cursor-pointer"
+                className="h-7 w-7 rounded-lg inline-flex items-center justify-center orbit-hover cursor-pointer"
                 style={{ color: 'var(--danger)' }}
-                title="卸载"
+                title="卸载插件"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -1153,7 +1241,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
               type="button"
               disabled={!host.isAdmin || isBusy}
               onClick={() => void handleToggle(rec)}
-              className="px-2.5 py-1 rounded-lg font-medium text-white cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
+              className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center leading-none font-medium text-white cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
               style={{
                 background: rec.enabled ? '#ef4444' : '#3b82f6',
               }}
@@ -1175,187 +1263,15 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
             </button>
           </div>
         </div>
-
-        {host.isAdmin && editingPolicyId === m.id && policyDraft && (
-          <div
-            className="pt-2.5 border-t space-y-2.5"
-            style={{ borderColor: 'var(--glass-border)' }}
-          >
-            <div className="grid sm:grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <div style={{ color: 'var(--ink-muted)' }}>显示权限</div>
-                <OrbitSelect
-                  size="sm"
-                  value={policyDraft.minRole}
-                  options={roleOptions}
-                  onChange={(v) =>
-                    setPolicyDraft((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            minRole: v as PolicyDraft['minRole'],
-                            guestMode:
-                              v === 'public'
-                                ? prev.guestMode === 'hidden'
-                                  ? 'readonly'
-                                  : prev.guestMode
-                                : 'hidden',
-                          }
-                        : prev,
-                    )
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              {policyDraft.minRole === 'public' && (
-                <div className="space-y-1">
-                  <div style={{ color: 'var(--ink-muted)' }}>游客权限</div>
-                  <OrbitSelect
-                    size="sm"
-                    value={policyDraft.guestMode}
-                    options={guestOptions}
-                    onChange={(v) =>
-                      setPolicyDraft((prev) =>
-                        prev ? { ...prev, guestMode: v as PolicyDraft['guestMode'] } : prev,
-                      )
-                    }
-                    className="w-full"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3 flex-wrap">
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={policyDraft.managed}
-                  onChange={(e) =>
-                    setPolicyDraft((prev) => (prev ? { ...prev, managed: e.target.checked } : prev))
-                  }
-                  className="accent-indigo-500"
-                />
-                <span>接受全局样式管理</span>
-              </label>
-
-              {supportsCardless && (
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={policyDraft.cardless}
-                    onChange={(e) =>
-                      setPolicyDraft((prev) =>
-                        prev ? { ...prev, cardless: e.target.checked } : prev,
-                      )
-                    }
-                    className="accent-indigo-500"
-                  />
-                  <span>默认无卡片样式</span>
-                </label>
-              )}
-
-              {external && (
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={policyDraft.hideHeader}
-                    onChange={(e) =>
-                      setPolicyDraft((prev) =>
-                        prev ? { ...prev, hideHeader: e.target.checked } : prev,
-                      )
-                    }
-                    className="accent-indigo-500"
-                  />
-                  <span>隐藏标题栏</span>
-                </label>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingPolicyId(null);
-                  setPolicyDraft(null);
-                }}
-                className="px-2.5 h-7 rounded-lg cursor-pointer"
-                style={{ background: 'var(--pill-hover)' }}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleSavePolicy(rec)}
-                className="px-3 h-7 rounded-lg text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--brand-solid)' }}
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>保存</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {host.isAdmin && editingCfgId === m.id && fields.length > 0 && (
-          <div
-            className="pt-2.5 border-t space-y-2"
-            style={{ borderColor: 'var(--glass-border)' }}
-          >
-            {fields.map((f) => (
-              <div key={f.key} className="space-y-1">
-                <label className="block" style={{ color: 'var(--ink-muted)' }}>
-                  {f.label}
-                </label>
-                {f.type === 'boolean' ? (
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(cfgDraft[f.key])}
-                      onChange={(e) =>
-                        setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.checked }))
-                      }
-                      className="accent-indigo-500"
-                    />
-                    <span>{f.label}</span>
-                  </label>
-                ) : (
-                  <input
-                    type={f.secret || f.type === 'password' ? 'password' : 'text'}
-                    value={String(cfgDraft[f.key] ?? '')}
-                    placeholder={f.placeholder || ''}
-                    onChange={(e) =>
-                      setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
-                    }
-                    className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
-                    style={{
-                      background: 'var(--input-bg)',
-                      border: '1px solid var(--glass-border)',
-                      color: 'var(--ink)',
-                    }}
-                  />
-                )}
-              </div>
-            ))}
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleSaveConfig(m.id)}
-              className="px-3 h-7 rounded-lg text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
-              style={{ background: 'var(--brand-solid)' }}
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>保存配置</span>
-            </button>
-          </div>
-        )}
       </div>
     );
   };
 
+  const activePolicyRec = editingPolicyRec || cachedPolicyRec;
+  const activeCfgRec = editingCfgRec || cachedCfgRec;
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <section
         data-section="sec-plugins-builtin"
         className="space-y-3"
@@ -1367,11 +1283,12 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-medium text-sm">
-            <Shield className="w-4 h-4" style={{ color: 'var(--brand)' }} />
-            <span>核心组件 ({corePlugins.length})</span>
+            <Shield className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
+            <span className="leading-none">Core 核心插件 ({corePlugins.length})</span>
+            <span className="kbd-chip text-[10px]">不可卸载</span>
           </div>
           {!host.isAdmin && (
-            <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+            <span className="text-[11px] leading-none" style={{ color: 'var(--ink-muted)' }}>
               仅管理员可调整
             </span>
           )}
@@ -1391,8 +1308,8 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 font-medium text-sm">
-            <Plug className="w-4 h-4" style={{ color: 'var(--ok)' }} />
-            <span>轻量组件 ({lightPlugins.length})</span>
+            <Plug className="w-4 h-4 shrink-0" style={{ color: 'var(--ok)' }} />
+            <span className="leading-none">Community 社区插件 ({communityPlugins.length})</span>
           </div>
           {host.isAdmin && (
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -1411,7 +1328,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
                 type="button"
                 disabled={installingSample}
                 onClick={() => void handleInstallSample()}
-                className="px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer orbit-hover"
+                className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 leading-none cursor-pointer orbit-hover"
                 style={{ background: 'var(--pill-hover)' }}
               >
                 <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--brand)' }} />
@@ -1421,7 +1338,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
                 type="button"
                 disabled={installingZip}
                 onClick={() => zipInputRef.current?.click()}
-                className="px-2.5 py-1 rounded-lg flex items-center gap-1 text-white cursor-pointer"
+                className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 leading-none text-white cursor-pointer"
                 style={{ background: 'var(--brand-solid)' }}
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -1429,8 +1346,8 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
               </button>
               <button
                 type="button"
-                onClick={() => setShowCustomForm((v) => !v)}
-                className="px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer orbit-hover"
+                onClick={() => setShowCustomForm(true)}
+                className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 leading-none cursor-pointer orbit-hover"
                 style={{ background: 'var(--pill-bg)' }}
               >
                 <PackagePlus className="w-3.5 h-3.5" />
@@ -1440,7 +1357,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
                 type="button"
                 disabled={reloading}
                 onClick={() => void handleReloadDir()}
-                className="p-1.5 rounded-lg cursor-pointer orbit-hover"
+                className="h-7 w-7 rounded-lg inline-flex items-center justify-center cursor-pointer orbit-hover"
                 style={{ background: 'var(--pill-bg)' }}
                 title="重载目录"
               >
@@ -1450,74 +1367,478 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
           )}
         </div>
 
-        {host.isAdmin && showCustomForm && (
-          <div className="p-3 rounded-xl space-y-2" style={{ background: 'var(--pill-bg)' }}>
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                自定义外部扩展源码
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomManifestJson(JSON.stringify(SAMPLE_PING_MANIFEST, null, 2));
-                    setCustomHtml(SAMPLE_PING_HTML);
-                  }}
-                  className="px-2 py-0.5 rounded-md text-[11px] orbit-hover cursor-pointer"
-                  style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
-                >
-                  填入 Iframe 示例
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomManifestJson(JSON.stringify(SAMPLE_ESM_MANIFEST, null, 2));
-                    setCustomHtml(SAMPLE_ESM_SOURCE);
-                  }}
-                  className="px-2 py-0.5 rounded-md text-[11px] orbit-hover cursor-pointer"
-                  style={{ background: 'var(--code-bg)', color: 'var(--ok)' }}
-                >
-                  填入 ESM 示例
-                </button>
-              </div>
-            </div>
-            <textarea
-              rows={5}
-              value={customManifestJson}
-              onChange={(e) => setCustomManifestJson(e.target.value)}
-              placeholder="manifest.json 内容"
-              className="w-full p-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
-              style={{
-                background: 'var(--input-bg)',
-                border: '1px solid var(--glass-border)',
-                color: 'var(--ink)',
-              }}
-            />
-            <textarea
-              rows={5}
-              value={customHtml}
-              onChange={(e) => setCustomHtml(e.target.value)}
-              placeholder="入口文件源码 (widget.html / widget.mjs)"
-              className="w-full p-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
-              style={{
-                background: 'var(--input-bg)',
-                border: '1px solid var(--glass-border)',
-                color: 'var(--ink)',
-              }}
-            />
-            <button
-              type="button"
-              onClick={() => void handleInstallCustom()}
-              className="px-3 h-8 rounded-lg text-white font-medium cursor-pointer"
-              style={{ background: 'var(--brand-solid)' }}
-            >
-              安装
-            </button>
+        {communityPlugins.length > 0 ? (
+          <div className="space-y-2">{communityPlugins.map(renderCard)}</div>
+        ) : (
+          <div
+            className="p-3 rounded-xl text-center text-xs"
+            style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
+          >
+            暂无已安装的社区插件，可上传 .zip 或安装示例体验
           </div>
         )}
 
-        <div className="space-y-2">{lightPlugins.map(renderCard)}</div>
+        {host.isAdmin && uninstalledOfficialPlugins.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <div className="text-[11px] px-0.5" style={{ color: 'var(--ink-muted)' }}>
+              可重新安装的 Official 插件 ({uninstalledOfficialPlugins.length})
+            </div>
+            <div className="space-y-1.5">
+              {uninstalledOfficialPlugins.map((rec) => {
+                const m = rec.manifest;
+                const isBusy = busyId === m.id;
+                return (
+                  <div
+                    key={m.id}
+                    className="px-3 py-2 rounded-xl flex items-center justify-between gap-3"
+                    style={{
+                      background: 'var(--pill-bg)',
+                      border: '1px dashed var(--glass-border)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 opacity-75"
+                        style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+                      >
+                        {getPluginIcon(m.icon || 'plug', 'w-3.5 h-3.5')}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-xs truncate">{m.name}</span>
+                          <span
+                            className="kbd-chip text-[10px] font-medium"
+                            style={{
+                              color: 'var(--brand)',
+                              borderColor: 'rgba(99, 102, 241, 0.35)',
+                              background: 'rgba(99, 102, 241, 0.14)',
+                            }}
+                          >
+                            Official
+                          </span>
+                        </div>
+                        {m.description && (
+                          <div
+                            className="text-[11px] truncate"
+                            style={{ color: 'var(--ink-muted)' }}
+                          >
+                            {m.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleInstallOfficial(rec)}
+                      className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-white font-medium shrink-0 cursor-pointer disabled:opacity-50"
+                      style={{ background: 'var(--brand-solid)' }}
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Download className="w-3 h-3" />
+                      )}
+                      <span>安装</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
+
+      <CenteredModal
+        open={Boolean(host.isAdmin && editingPolicyRec && policyDraft)}
+        onClose={closePolicyModal}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md p-5 space-y-4 text-xs"
+      >
+        {activePolicyRec && policyDraft && (() => {
+          const m = activePolicyRec.manifest;
+          const external = isExternalPlugin(activePolicyRec);
+          const hasWidgets = Boolean(m.contributes.widgets?.length);
+          const supportsCardless = m.style?.supportsCardless !== false && hasWidgets;
+          const canBePublic = Boolean(m.access.allowPublic || m.access.minRole === 'public');
+          const isBusy = busyId === m.id;
+
+          const roleOptions = [
+            ...(canBePublic ? [{ value: 'public', label: '所有人（含游客）' }] : []),
+            { value: 'user', label: '仅登录账号' },
+            { value: 'admin', label: '仅管理员' },
+          ];
+
+          const guestOptions = [
+            ...(canBePublic ? [{ value: 'full', label: '游客可用' }] : []),
+            ...(canBePublic ? [{ value: 'readonly', label: '游客只读' }] : []),
+            { value: 'login-prompt', label: '提示登录' },
+            { value: 'hidden', label: '对游客隐藏' },
+          ];
+
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+                  >
+                    {getPluginIcon(m.icon || 'plug', 'w-4 h-4')}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold truncate">{m.name}</h3>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      权限与样式设置
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePolicyModal}
+                  className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <div style={{ color: 'var(--ink-muted)' }}>显示权限</div>
+                  <OrbitSelect
+                    size="sm"
+                    value={policyDraft.minRole}
+                    options={roleOptions}
+                    onChange={(v) =>
+                      setPolicyDraft((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              minRole: v as PolicyDraft['minRole'],
+                              guestMode:
+                                v === 'public'
+                                  ? prev.guestMode === 'hidden'
+                                    ? 'readonly'
+                                    : prev.guestMode
+                                  : 'hidden',
+                            }
+                          : prev,
+                      )
+                    }
+                    className="w-full"
+                  />
+                </div>
+
+                {policyDraft.minRole === 'public' && (
+                  <div className="space-y-1">
+                    <div style={{ color: 'var(--ink-muted)' }}>游客权限</div>
+                    <OrbitSelect
+                      size="sm"
+                      value={policyDraft.guestMode}
+                      options={guestOptions}
+                      onChange={(v) =>
+                        setPolicyDraft((prev) =>
+                          prev ? { ...prev, guestMode: v as PolicyDraft['guestMode'] } : prev,
+                        )
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label
+                  className="px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+                  style={{ background: 'var(--pill-bg)' }}
+                >
+                  <span>接受全局样式管理</span>
+                  <input
+                    type="checkbox"
+                    checked={policyDraft.managed}
+                    onChange={(e) =>
+                      setPolicyDraft((prev) =>
+                        prev ? { ...prev, managed: e.target.checked } : prev,
+                      )
+                    }
+                    className="accent-indigo-500"
+                  />
+                </label>
+
+                {supportsCardless && (
+                  <label
+                    className="px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+                    style={{ background: 'var(--pill-bg)' }}
+                  >
+                    <span>默认无卡片样式</span>
+                    <input
+                      type="checkbox"
+                      checked={policyDraft.cardless}
+                      onChange={(e) =>
+                        setPolicyDraft((prev) =>
+                          prev ? { ...prev, cardless: e.target.checked } : prev,
+                        )
+                      }
+                      className="accent-indigo-500"
+                    />
+                  </label>
+                )}
+
+                {external && (
+                  <label
+                    className="px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+                    style={{ background: 'var(--pill-bg)' }}
+                  >
+                    <span>隐藏标题栏</span>
+                    <input
+                      type="checkbox"
+                      checked={policyDraft.hideHeader}
+                      onChange={(e) =>
+                        setPolicyDraft((prev) =>
+                          prev ? { ...prev, hideHeader: e.target.checked } : prev,
+                        )
+                      }
+                      className="accent-indigo-500"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={closePolicyModal}
+                  className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                  style={{ background: 'var(--pill-hover)' }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleSavePolicy(activePolicyRec)}
+                  className="h-8 px-3.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--brand-solid)' }}
+                >
+                  {isBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>保存</span>
+                </button>
+              </div>
+            </>
+          );
+        })()}
+      </CenteredModal>
+
+      <CenteredModal
+        open={Boolean(host.isAdmin && editingCfgRec && (editingCfgRec.manifest.external?.configFields?.length || 0) > 0)}
+        onClose={closeCfgModal}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md p-5 space-y-4 text-xs"
+      >
+        {activeCfgRec && (() => {
+          const m = activeCfgRec.manifest;
+          const fields = m.external?.configFields || [];
+          const isBusy = busyId === m.id;
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+                  >
+                    {getPluginIcon(m.icon || 'plug', 'w-4 h-4')}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold truncate">{m.name}</h3>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      组件参数配置
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeCfgModal}
+                  className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {fields.map((f) => (
+                  <div key={f.key} className="space-y-1">
+                    {f.type === 'boolean' ? (
+                      <label
+                        className="px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+                        style={{ background: 'var(--pill-bg)' }}
+                      >
+                        <span>{f.label}</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(cfgDraft[f.key])}
+                          onChange={(e) =>
+                            setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.checked }))
+                          }
+                          className="accent-indigo-500"
+                        />
+                      </label>
+                    ) : (
+                      <>
+                        <label className="block" style={{ color: 'var(--ink-muted)' }}>
+                          {f.label}
+                        </label>
+                        <input
+                          type={f.secret || f.type === 'password' ? 'password' : 'text'}
+                          value={String(cfgDraft[f.key] ?? '')}
+                          placeholder={f.placeholder || ''}
+                          onChange={(e) =>
+                            setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
+                          }
+                          className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+                          style={{
+                            background: 'var(--input-bg)',
+                            border: '1px solid var(--glass-border)',
+                            color: 'var(--ink)',
+                          }}
+                        />
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={closeCfgModal}
+                  className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                  style={{ background: 'var(--pill-hover)' }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleSaveConfig(m.id)}
+                  className="h-8 px-3.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--brand-solid)' }}
+                >
+                  {isBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>保存配置</span>
+                </button>
+              </div>
+            </>
+          );
+        })()}
+      </CenteredModal>
+
+      <CenteredModal
+        open={Boolean(host.isAdmin && showCustomForm)}
+        onClose={() => setShowCustomForm(false)}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-xl max-h-[88vh] overflow-y-auto p-5 space-y-3.5 text-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">自定义外部扩展源码</h3>
+          <button
+            type="button"
+            onClick={() => setShowCustomForm(false)}
+            className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+            快速填入官方示例模板
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setCustomManifestJson(JSON.stringify(SAMPLE_PING_MANIFEST, null, 2));
+                setCustomHtml(SAMPLE_PING_HTML);
+              }}
+              className="h-7 px-2.5 rounded-md text-[11px] inline-flex items-center justify-center orbit-hover cursor-pointer"
+              style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+            >
+              填入 Iframe 示例
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCustomManifestJson(JSON.stringify(SAMPLE_ESM_MANIFEST, null, 2));
+                setCustomHtml(SAMPLE_ESM_SOURCE);
+              }}
+              className="h-7 px-2.5 rounded-md text-[11px] inline-flex items-center justify-center orbit-hover cursor-pointer"
+              style={{ background: 'var(--code-bg)', color: 'var(--ok)' }}
+            >
+              填入 ESM 示例
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <div style={{ color: 'var(--ink-muted)' }}>manifest.json</div>
+          <textarea
+            rows={6}
+            value={customManifestJson}
+            onChange={(e) => setCustomManifestJson(e.target.value)}
+            placeholder="manifest.json 内容"
+            className="w-full p-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
+            style={{
+              background: 'var(--input-bg)',
+              border: '1px solid var(--glass-border)',
+              color: 'var(--ink)',
+            }}
+          />
+        </div>
+
+        <div className="space-y-1">
+          <div style={{ color: 'var(--ink-muted)' }}>入口源码 (widget.html / widget.mjs)</div>
+          <textarea
+            rows={6}
+            value={customHtml}
+            onChange={(e) => setCustomHtml(e.target.value)}
+            placeholder="入口文件源码 (widget.html / widget.mjs)"
+            className="w-full p-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
+            style={{
+              background: 'var(--input-bg)',
+              border: '1px solid var(--glass-border)',
+              color: 'var(--ink)',
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowCustomForm(false)}
+            className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+            style={{ background: 'var(--pill-hover)' }}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleInstallCustom()}
+            className="h-8 px-4 rounded-lg text-white font-medium inline-flex items-center justify-center cursor-pointer"
+            style={{ background: 'var(--brand-solid)' }}
+          >
+            安装
+          </button>
+        </div>
+      </CenteredModal>
     </div>
   );
 }

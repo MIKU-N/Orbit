@@ -210,7 +210,7 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
               <span>添加卡片</span>
               {hiddenWidgets.length > 0 && (
                 <span
-                  className="px-1.5 py-0 rounded-full text-[10px] font-mono leading-4"
+                  className="inline-flex items-center justify-center h-4 px-1.5 rounded-full text-[10px] font-mono leading-none"
                   style={{
                     background: addCardOpen ? 'rgba(255,255,255,0.22)' : 'var(--brand-solid)',
                     color: '#fff',
@@ -257,7 +257,7 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
             <div
               id="layoutAddCardPanel"
               onClick={(e) => e.stopPropagation()}
-              className="w-72 max-w-[calc(100vw-2rem)] glass-strong rounded-2xl p-2.5 space-y-2.5 pop-in shadow-2xl text-xs"
+              className="w-72 max-w-[calc(100vw-2rem)] glass-strong rounded-2xl p-2.5 space-y-2 pop-in shadow-2xl text-xs"
             >
               <div className="space-y-1">
                 <div
@@ -354,7 +354,7 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
                 </div>
               )}
 
-              <div className="pt-1.5 border-t" style={{ borderColor: 'var(--glass-border)' }}>
+              <div className="pt-2 border-t" style={{ borderColor: 'var(--glass-border)' }}>
                 <button
                   type="button"
                   onClick={() => {

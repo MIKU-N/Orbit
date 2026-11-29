@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
 CREATE TABLE IF NOT EXISTS plugin_states (
 	plugin_id   TEXT PRIMARY KEY,
 	enabled     INTEGER NOT NULL DEFAULT 1,
+	installed   INTEGER NOT NULL DEFAULT 1,
 	config_json TEXT NOT NULL DEFAULT '{}',
 	updated_at  DATETIME NOT NULL
 );
@@ -246,6 +247,7 @@ CREATE INDEX IF NOT EXISTS idx_shares_exp ON shares(expires_at);
 		`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE plugin_states ADD COLUMN visibility_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE plugin_states ADD COLUMN style_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE plugin_states ADD COLUMN installed INTEGER NOT NULL DEFAULT 1`,
 	}
 	for _, stmt := range alterCols {
 		if _, err := conn.Exec(stmt); err != nil {

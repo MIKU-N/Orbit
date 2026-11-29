@@ -42,6 +42,7 @@ import type {
   Bookmark,
   BookmarkGroup,
   ClipItem,
+  ClipsMeta,
   FilesResponse,
   FreeLayoutMap,
   NetworkZone,
@@ -271,6 +272,7 @@ export function App() {
   const [groups, setGroups] = useState<BookmarkGroup[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [clips, setClips] = useState<ClipItem[]>([]);
+  const [clipsMeta, setClipsMeta] = useState<ClipsMeta | null>(null);
   const [filesData, setFilesData] = useState<FilesResponse | null>(null);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [weather, setWeather] = useState<WeatherPayload | null>(null);
@@ -358,7 +360,7 @@ export function App() {
   );
 
   const pluginEnabledMap = useMemo(
-    () => new Map(plugins.map((p) => [p.manifest.id, p.enabled])),
+    () => new Map(plugins.map((p) => [p.manifest.id, p.installed !== false && p.enabled])),
     [plugins],
   );
 
@@ -427,7 +429,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workspaceReady, animationsEnabled]);
 
-  const appVersion = auth?.version || publicCfg?.version || '0.2.0';
+  const appVersion = auth?.version || publicCfg?.version || '0.2.1';
 
   const clearNotifTimer = useCallback((id: string) => {
     const t = notifTimersRef.current.get(id);
@@ -552,6 +554,12 @@ export function App() {
     try {
       const res = await api.listClips();
       setClips(res.clips);
+      setClipsMeta({
+        max_clips: res.max_clips ?? 200,
+        pinned_count: res.pinned_count ?? res.clips.filter((c) => !c.shared && c.pinned).length,
+        rolling_count: res.rolling_count ?? res.clips.filter((c) => !c.shared && !c.pinned).length,
+        rolling_limit: res.rolling_limit ?? Math.max(0, (res.max_clips ?? 200) - (res.pinned_count ?? 0)),
+      });
     } catch {
       // ignore transient error
     }
@@ -634,7 +642,10 @@ export function App() {
         const pubPlugins = pub.plugins || [];
         const mergedPub = mergePluginRecords(BUILTIN_PLUGINS, pubPlugins);
         const weatherRec = mergedPub.find((p) => p.manifest.id === 'orbit.weather');
-        const weatherOn = weatherRec?.enabled !== false && weatherRec?.manifest.access.guest.mode !== 'hidden';
+        const weatherOn =
+          weatherRec?.installed !== false &&
+          weatherRec?.enabled !== false &&
+          weatherRec?.manifest.access.guest.mode !== 'hidden';
 
         if (st.initialized && pub.allowGuest) {
           const guestSettings = mergeUserSettings(pub);
@@ -670,6 +681,7 @@ export function App() {
           setGroups([]);
           setBookmarks([]);
           setClips([]);
+          setClipsMeta(null);
           setFilesData(null);
           setMetrics(null);
           setWorkspaceReady(true);
@@ -754,6 +766,7 @@ export function App() {
     setGroups(bmRes?.groups || []);
     setBookmarks(bmRes?.bookmarks || []);
     setClips([]);
+    setClipsMeta(null);
     setFilesData(null);
     setMetrics(metricRes?.metrics || null);
     if (!weatherVisibleOnBoot) setWeather(null);
@@ -1791,6 +1804,7 @@ export function App() {
     },
 
     clips,
+    clipsMeta,
     refreshClips,
     markLocalClipCreated,
 

@@ -15,7 +15,7 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		Version:        "1.0.0",
 		Description:    "居中极简数字时钟，支持秒数显示开关",
 		Icon:           "clock",
-		Tier:           "light",
+		Tier:           "community",
 		Source:         "official",
 		DefaultEnabled: true,
 		Access: plugin.AccessSpec{

@@ -152,7 +152,7 @@ export function NotificationStack({
             key={item.id}
             className="pointer-events-auto w-full glass-strong rounded-2xl p-3 space-y-2 text-xs toast-slide-down shadow-xl"
           >
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"

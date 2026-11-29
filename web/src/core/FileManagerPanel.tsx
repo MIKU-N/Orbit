@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useOrbitHost } from '../sdk/host';
-import { CenteredModal, OrbitSelect, formatBytes } from '../sdk/primitives';
+import { CenteredModal, OrbitSelect, formatBytes, formatFullDateTime } from '../sdk/primitives';
 import type { AssetsResponse, ManagedAsset, StagedFile } from '../types';
 
 type FileCategoryFilter = 'all' | 'staged' | 'wallpapers' | 'icons' | 'fonts' | 'clips';
@@ -102,16 +102,6 @@ function formatExpiry(iso?: string): string {
   return `${Math.floor(hrs / 24)}d 后过期`;
 }
 
-function formatShortTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mi = String(d.getMinutes()).padStart(2, '0');
-  return `${mm}-${dd} ${hh}:${mi}`;
-}
-
 function isImageMimeOrName(mime: string, name: string): boolean {
   if (mime.startsWith('image/')) return true;
   return /\.(png|jpe?g|webp|gif|svg|ico|bmp|avif)$/i.test(name);
@@ -140,7 +130,8 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
   const [batchBusy, setBatchBusy] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingFile, setEditingFile] = useState<StagedFile | null>(null);
+  const [cachedEditingFile, setCachedEditingFile] = useState<StagedFile | null>(null);
   const [editName, setEditName] = useState('');
   const [editTtl, setEditTtl] = useState<string>('keep');
   const [savingEdit, setSavingEdit] = useState(false);
@@ -153,6 +144,10 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
   useEffect(() => {
     if (previewItem) setCachedPreviewItem(previewItem);
   }, [previewItem]);
+
+  useEffect(() => {
+    if (editingFile) setCachedEditingFile(editingFile);
+  }, [editingFile]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -425,11 +420,8 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
   };
 
   const startEditStaged = (f: StagedFile) => {
-    if (editingId === f.id) {
-      setEditingId(null);
-      return;
-    }
-    setEditingId(f.id);
+    setEditingFile(f);
+    setCachedEditingFile(f);
     setEditName(f.orig_name);
     setEditTtl('keep');
   };
@@ -451,7 +443,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
     setSavingEdit(true);
     try {
       await api.updateFile(id, patch);
-      setEditingId(null);
+      setEditingFile(null);
       await host.refreshFiles();
       host.toast('文件信息已更新');
     } catch (e) {
@@ -522,11 +514,13 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <FolderOpen className="w-4 h-4" style={{ color: 'var(--brand)' }} />
-          <span className="font-medium text-sm">文件管理</span>
+          <FolderOpen className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
+          <span className="font-medium text-sm leading-none">文件管理</span>
           <span className="kbd-chip font-mono">
-            <HardDrive className="w-3 h-3 inline mr-1 opacity-75" />
-            {allItems.length} 项 · {formatBytes(totalUsedBytes)}
+            <HardDrive className="w-3 h-3 opacity-75 shrink-0" />
+            <span>
+              {allItems.length} 项 · {formatBytes(totalUsedBytes)}
+            </span>
           </span>
         </div>
 
@@ -591,14 +585,14 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                 setCategory(t.id);
                 setConfirmBatchDelete(false);
               }}
-              className="px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition-colors"
+              className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 leading-none cursor-pointer transition-colors"
               style={{
                 background: active ? 'var(--brand-solid)' : 'var(--pill-bg)',
                 color: active ? '#fff' : 'var(--ink-muted)',
               }}
             >
               <span>{t.label}</span>
-              <span className="font-mono text-[10px] opacity-80">{counts[t.id]}</span>
+              <span className="font-mono text-[10px] leading-none opacity-80">{counts[t.id]}</span>
             </button>
           );
         })}
@@ -719,12 +713,13 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
           {filteredItems.map((item) => {
             const isSelected = selectedKeys.has(item.key);
             const isBusy = busyKey === item.key;
-            const isEditing = item.kind === 'staged' && item.staged && editingId === item.staged.id;
+            const isEditing =
+              item.kind === 'staged' && item.staged && editingFile?.id === item.staged.id;
 
             return (
               <div
                 key={item.key}
-                className="rounded-xl p-2.5 space-y-2 transition-colors"
+                className="rounded-xl p-2.5 transition-colors"
                 style={{
                   background: isSelected ? 'var(--pill-hover)' : 'var(--pill-bg)',
                   border: isSelected
@@ -754,13 +749,13 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-medium truncate max-w-[220px]" title={item.name}>
+                      <span className="font-medium truncate max-w-[220px] leading-snug" title={item.name}>
                         {item.name}
                       </span>
                       <span className="kbd-chip">{CATEGORY_LABELS[item.category]}</span>
                       {item.shared && (
                         <span
-                          className="px-1.5 py-0.5 rounded text-[10px]"
+                          className="inline-flex items-center justify-center px-1.5 py-[3px] rounded text-[10px] leading-none"
                           style={{ background: 'rgba(99, 102, 241, 0.16)', color: 'var(--brand)' }}
                         >
                           共享
@@ -773,7 +768,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                     >
                       <span>{formatBytes(item.size)}</span>
                       <span>·</span>
-                      <span>{formatShortTime(item.timeIso)}</span>
+                      <span>{formatFullDateTime(item.timeIso)}</span>
                       {item.staged && (
                         <>
                           <span>·</span>
@@ -791,7 +786,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                       <button
                         type="button"
                         onClick={() => void openPreview(item)}
-                        className="p-1.5 rounded-lg orbit-hover cursor-pointer"
+                        className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                         title="预览"
                       >
                         <Eye className="w-3.5 h-3.5" />
@@ -802,7 +797,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                       <button
                         type="button"
                         onClick={() => startEditStaged(item.staged!)}
-                        className="p-1.5 rounded-lg orbit-hover cursor-pointer"
+                        className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                         style={{ color: isEditing ? 'var(--brand)' : undefined }}
                         title="重命名 / 修改有效期"
                       >
@@ -820,7 +815,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                             label: item.name,
                           })
                         }
-                        className="p-1.5 rounded-lg orbit-hover cursor-pointer"
+                        className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                         title="生成取件码"
                       >
                         <Share2 className="w-3.5 h-3.5" />
@@ -834,7 +829,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                             '已复制文件地址',
                           )
                         }
-                        className="p-1.5 rounded-lg orbit-hover cursor-pointer"
+                        className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer"
                         title="复制地址"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -844,7 +839,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                     <a
                       href={item.url}
                       download={item.name}
-                      className="p-1.5 rounded-lg orbit-hover"
+                      className="orbit-btn-fx p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center"
                       title="下载"
                     >
                       <Download className="w-3.5 h-3.5" />
@@ -855,7 +850,7 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleDeleteOne(item)}
-                        className="p-1.5 rounded-lg orbit-hover cursor-pointer disabled:opacity-45"
+                        className="p-1.5 rounded-lg orbit-hover inline-flex items-center justify-center cursor-pointer disabled:opacity-45"
                         style={{ color: 'var(--danger)' }}
                         title="删除"
                       >
@@ -868,63 +863,111 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
                     )}
                   </div>
                 </div>
-
-                {isEditing && item.staged && (
-                  <div
-                    className="pt-2 border-t grid sm:grid-cols-5 gap-2 items-center"
-                    style={{ borderColor: 'var(--glass-border)' }}
-                  >
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      placeholder="新文件名"
-                      className="sm:col-span-2 h-8 px-2.5 rounded-lg focus:outline-none"
-                      style={{
-                        background: 'var(--input-bg)',
-                        border: '1px solid var(--glass-border)',
-                        color: 'var(--ink)',
-                      }}
-                    />
-                    <OrbitSelect
-                      size="sm"
-                      value={editTtl}
-                      options={EDIT_TTL_OPTIONS}
-                      onChange={setEditTtl}
-                      className="sm:col-span-2 w-full"
-                      ariaLabel="修改有效期"
-                    />
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        disabled={savingEdit}
-                        onClick={() => void handleSaveStagedEdit(item.staged!.id)}
-                        className="h-8 px-2.5 rounded-lg text-white flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        style={{ background: 'var(--brand-solid)' }}
-                      >
-                        {savingEdit ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Check className="w-3.5 h-3.5" />
-                        )}
-                        <span>保存</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(null)}
-                        className="h-8 px-2 rounded-lg cursor-pointer"
-                        style={{ background: 'var(--pill-hover)' }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })}
         </div>
       )}
+
+      <CenteredModal
+        open={Boolean(editingFile)}
+        onClose={() => {
+          if (!savingEdit) setEditingFile(null);
+        }}
+        closeOnBackdrop={!savingEdit}
+        closeOnEscape={!savingEdit}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md p-5 space-y-4 text-xs"
+      >
+        {(editingFile || cachedEditingFile) && (() => {
+          const activeEdit = (editingFile || cachedEditingFile)!;
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold">编辑文件信息</h3>
+                  <div className="text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>
+                    {activeEdit.orig_name}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => setEditingFile(null)}
+                  className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="block" style={{ color: 'var(--ink-muted)' }}>
+                    文件名称
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !savingEdit) {
+                        e.preventDefault();
+                        void handleSaveStagedEdit(activeEdit.id);
+                      }
+                    }}
+                    placeholder="新文件名"
+                    className="w-full h-8 px-2.5 rounded-lg focus:outline-none"
+                    style={{
+                      background: 'var(--input-bg)',
+                      border: '1px solid var(--glass-border)',
+                      color: 'var(--ink)',
+                    }}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div style={{ color: 'var(--ink-muted)' }}>保留有效期</div>
+                  <OrbitSelect
+                    size="sm"
+                    value={editTtl}
+                    options={EDIT_TTL_OPTIONS}
+                    onChange={setEditTtl}
+                    className="w-full"
+                    ariaLabel="修改有效期"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => setEditingFile(null)}
+                  className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                  style={{ background: 'var(--pill-hover)' }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={() => void handleSaveStagedEdit(activeEdit.id)}
+                  className="h-8 px-3.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--brand-solid)' }}
+                >
+                  {savingEdit ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>保存</span>
+                </button>
+              </div>
+            </>
+          );
+        })()}
+      </CenteredModal>
 
       <CenteredModal
         open={Boolean(previewItem)}

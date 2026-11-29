@@ -378,6 +378,7 @@ export function AvatarEditorModal({
         if (!saving) onClose();
       }}
       closeOnBackdrop={!saving}
+      closeOnEscape={!saving}
       zIndexClass="z-[60]"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {

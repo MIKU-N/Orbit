@@ -6,6 +6,7 @@ interface CenteredModalProps {
   open: boolean;
   onClose?: () => void;
   closeOnBackdrop?: boolean;
+  closeOnEscape?: boolean;
   zIndexClass?: string;
   panelClassName?: string;
   panelStyle?: React.CSSProperties;
@@ -15,6 +16,41 @@ interface CenteredModalProps {
 }
 
 const EXIT_DURATION_MS = 180;
+
+interface ModalStackEntry {
+  id: number;
+  close: () => void;
+}
+
+let modalSeq = 0;
+const openModalStack: ModalStackEntry[] = [];
+let escListenerBound = false;
+
+function handleModalStackEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  if (openModalStack.length === 0) return;
+  const top = openModalStack[openModalStack.length - 1];
+  if (!top) return;
+  e.preventDefault();
+  e.stopPropagation();
+  top.close();
+}
+
+function registerModalOnStack(entry: ModalStackEntry): () => void {
+  openModalStack.push(entry);
+  if (!escListenerBound && typeof document !== 'undefined') {
+    document.addEventListener('keydown', handleModalStackEscape);
+    escListenerBound = true;
+  }
+  return () => {
+    const idx = openModalStack.findIndex((item) => item.id === entry.id);
+    if (idx >= 0) openModalStack.splice(idx, 1);
+    if (openModalStack.length === 0 && escListenerBound && typeof document !== 'undefined') {
+      document.removeEventListener('keydown', handleModalStackEscape);
+      escListenerBound = false;
+    }
+  };
+}
 
 function areAnimationsDisabled(): boolean {
   if (typeof document === 'undefined') return true;
@@ -31,6 +67,7 @@ export function CenteredModal({
   open,
   onClose,
   closeOnBackdrop = true,
+  closeOnEscape = true,
   zIndexClass = 'z-50',
   panelClassName = 'w-full max-w-md p-5',
   panelStyle,
@@ -41,6 +78,17 @@ export function CenteredModal({
   const [rendered, setRendered] = useState(open);
   const [phase, setPhase] = useState<'open' | 'closing'>('open');
   const closeTimerRef = useRef<number | undefined>(undefined);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open || !closeOnEscape || !onCloseRef.current) return;
+    const id = ++modalSeq;
+    return registerModalOnStack({
+      id,
+      close: () => onCloseRef.current?.(),
+    });
+  }, [open, closeOnEscape]);
 
   useEffect(() => {
     if (closeTimerRef.current !== undefined) {

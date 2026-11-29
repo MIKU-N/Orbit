@@ -41,7 +41,7 @@ func (k *Kernel) LoadExternalPlugins() error {
 		if err := json.Unmarshal(raw, &m); err != nil {
 			continue
 		}
-		m.Tier = "light"
+		m.Tier = "community"
 		m.Source = "external"
 		if err := plugin.ValidateManifest(&m); err != nil {
 			continue
@@ -260,7 +260,7 @@ func (k *Kernel) handleInstallExternalPlugin(w http.ResponseWriter, r *http.Requ
 		plugin.WriteErr(w, http.StatusBadRequest, "invalid plugin JSON payload")
 		return
 	}
-	req.Manifest.Tier = "light"
+	req.Manifest.Tier = "community"
 	req.Manifest.Source = "external"
 	if err := plugin.ValidateManifest(&req.Manifest); err != nil {
 		plugin.WriteErr(w, http.StatusBadRequest, err.Error())
@@ -336,7 +336,7 @@ func (k *Kernel) installFromZip(data []byte) (plugin.Manifest, error) {
 	if err := json.Unmarshal(manifestRaw, &m); err != nil {
 		return plugin.Manifest{}, err
 	}
-	m.Tier = "light"
+	m.Tier = "community"
 	m.Source = "external"
 	if err := plugin.ValidateManifest(&m); err != nil {
 		return plugin.Manifest{}, err
@@ -400,6 +400,13 @@ func (k *Kernel) handleReloadExternalPlugins(w http.ResponseWriter, r *http.Requ
 	plugin.WriteJSON(w, http.StatusOK, map[string]any{"plugins": k.ListPluginRecords(true)})
 }
 
+func (k *Kernel) removeExternalPlugin(id string, ext *externalPluginEntry) {
+	_ = os.RemoveAll(ext.dir)
+	_, _ = k.db.Exec(`DELETE FROM plugin_states WHERE plugin_id = ?`, id)
+	_, _ = k.db.Exec(`DELETE FROM plugin_kv WHERE plugin_id = ?`, id)
+	_ = k.LoadExternalPlugins()
+}
+
 func (k *Kernel) handleDeleteExternalPlugin(w http.ResponseWriter, r *http.Request) {
 	u := k.CurrentUser(r)
 	if u.Role != "admin" {
@@ -416,9 +423,6 @@ func (k *Kernel) handleDeleteExternalPlugin(w http.ResponseWriter, r *http.Reque
 		plugin.WriteErr(w, http.StatusNotFound, "外部插件不存在")
 		return
 	}
-	_ = os.RemoveAll(ext.dir)
-	_, _ = k.db.Exec(`DELETE FROM plugin_states WHERE plugin_id = ?`, id)
-	_, _ = k.db.Exec(`DELETE FROM plugin_kv WHERE plugin_id = ?`, id)
-	_ = k.LoadExternalPlugins()
-	plugin.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	k.removeExternalPlugin(id, ext)
+	plugin.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "plugins": k.ListPluginRecords(true)})
 }
