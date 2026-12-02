@@ -225,6 +225,7 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
     zone: 'lan',
     isGuest: false,
     cdnBase: '',
+    config: {},
     vars: {}
   };
 
@@ -364,6 +365,7 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
       if (d.zone) state.zone = d.zone;
       if (typeof d.isGuest === 'boolean') state.isGuest = d.isGuest;
       if (typeof d.cdnBase === 'string') state.cdnBase = d.cdnBase;
+      if (d.config && typeof d.config === 'object') state.config = d.config;
       if (d.vars) {
         state.vars = d.vars;
         var keys = Object.keys(d.vars);
@@ -381,15 +383,22 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
       var p = pending.get(d.reqId);
       pending.delete(d.reqId);
       if (d.ok) p.resolve(d.data);
-      else p.reject(new Error(d.error || 'failed'));
+      else {
+        var err = new Error(d.error || 'failed');
+        if (typeof d.status === 'number') err.status = d.status;
+        if (d.data !== undefined) err.data = d.data;
+        p.reject(err);
+      }
     }
   });
 
   function reportHeight(rootEl) {
     var target = rootEl || document.getElementById('root') || document.body;
     if (!target) return;
-    var h = Math.ceil(target.getBoundingClientRect().height) + 4;
-    if (h > 40) {
+    var rectH = target.getBoundingClientRect().height || 0;
+    var scrollH = target.scrollHeight || 0;
+    var h = Math.ceil(Math.max(rectH, scrollH)) + 6;
+    if (h >= 24) {
       postToHost({ type: 'orbit:resize', height: h });
     }
   }

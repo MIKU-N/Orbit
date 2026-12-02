@@ -1,0 +1,910 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpCircle,
+  Check,
+  CheckCircle2,
+  Database,
+  Download,
+  ExternalLink,
+  GitBranch,
+  Globe,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldAlert,
+  ShieldCheck,
+  Store,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api } from '../api/client';
+import { useOrbitHost } from '../sdk/host';
+import { CenteredModal, OrbitSelect, formatBytes, getPluginIcon } from '../sdk/primitives';
+import type {
+  MarketCatalogItem,
+  MarketCatalogResponse,
+  MarketMirrorMode,
+  MarketSource,
+} from '../sdk/types';
+
+const CATEGORY_LABELS: Record<string, string> = {
+  all: '全部',
+  life: '生活',
+  tools: '工具',
+  monitor: '监控',
+  media: '媒体',
+  productivity: '效率',
+  other: '其他',
+};
+
+const MIRROR_OPTIONS: { value: MarketMirrorMode; label: string }[] = [
+  { value: 'auto', label: '自动加速（推荐）' },
+  { value: 'jsdelivr', label: 'jsDelivr 镜像' },
+  { value: 'direct', label: '直连 GitHub' },
+  { value: 'custom', label: '自定义反代' },
+];
+
+interface PluginMarketplaceViewProps {
+  catalog: MarketCatalogResponse | null;
+  loading: boolean;
+  error: string | null;
+  onRefresh: (force?: boolean) => Promise<void>;
+  onInstalled: (pluginId: string, hasConfig: boolean) => Promise<void>;
+  onOpenInstalledConfig?: (pluginId: string) => void;
+}
+
+export function PluginMarketplaceView({
+  catalog,
+  loading,
+  error,
+  onRefresh,
+  onInstalled,
+  onOpenInstalledConfig,
+}: PluginMarketplaceViewProps) {
+  const host = useOrbitHost();
+  const [query, setQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [confirmItem, setConfirmItem] = useState<MarketCatalogItem | null>(null);
+  const [cachedConfirmItem, setCachedConfirmItem] = useState<MarketCatalogItem | null>(null);
+  const [installingKey, setInstallingKey] = useState<string | null>(null);
+
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesSaving, setSourcesSaving] = useState(false);
+  const [sourcesDraft, setSourcesDraft] = useState<MarketSource[]>([]);
+  const [newRepo, setNewRepo] = useState('');
+  const [newBranch, setNewBranch] = useState('main');
+  const [newName, setNewName] = useState('');
+  const [newMirror, setNewMirror] = useState<MarketMirrorMode>('auto');
+  const [newCustomMirror, setNewCustomMirror] = useState('');
+
+  useEffect(() => {
+    if (confirmItem) setCachedConfirmItem(confirmItem);
+  }, [confirmItem]);
+
+  const plugins = catalog?.plugins || [];
+  const sources = catalog?.sources || [];
+
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>(['all']);
+    for (const p of plugins) {
+      set.add(p.category || 'other');
+    }
+    return Array.from(set);
+  }, [plugins]);
+
+  const filteredPlugins = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return plugins.filter((item) => {
+      const cat = item.category || 'other';
+      if (activeCategory !== 'all' && cat !== activeCategory) return false;
+      if (!q) return true;
+      const hay = [
+        item.name,
+        item.id,
+        item.description,
+        item.author,
+        item.sourceName,
+        ...(item.tags || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [activeCategory, plugins, query]);
+
+  const handleOpenSources = async () => {
+    setSourcesOpen(true);
+    setSourcesLoading(true);
+    try {
+      const res = await api.listMarketSources();
+      setSourcesDraft(res.sources || []);
+    } catch (e) {
+      host.toast((e as Error).message || '加载市场源失败', true);
+    } finally {
+      setSourcesLoading(false);
+    }
+  };
+
+  const handleAddSourceToDraft = () => {
+    const repo = newRepo.trim();
+    if (!repo) {
+      host.toast('请输入 GitHub 仓库（如 owner/repo）或 registry.json 地址', true);
+      return;
+    }
+    const next: MarketSource = {
+      id: '',
+      name: newName.trim() || repo,
+      repo,
+      branch: newBranch.trim() || 'main',
+      registryPath: 'registry.json',
+      mirror: newMirror,
+      customMirror: newCustomMirror.trim() || undefined,
+      enabled: true,
+    };
+    setSourcesDraft((prev) => [...prev, next]);
+    setNewRepo('');
+    setNewBranch('main');
+    setNewName('');
+    setNewMirror('auto');
+    setNewCustomMirror('');
+  };
+
+  const handleSaveSources = async () => {
+    setSourcesSaving(true);
+    try {
+      const res = await api.saveMarketSources(sourcesDraft);
+      setSourcesDraft(res.sources || []);
+      setSourcesOpen(false);
+      host.toast('插件市场源已保存');
+      await onRefresh(true);
+    } catch (e) {
+      host.toast((e as Error).message || '保存市场源失败', true);
+    } finally {
+      setSourcesSaving(false);
+    }
+  };
+
+  const handleConfirmInstall = async (item: MarketCatalogItem) => {
+    const key = `${item.sourceId}:${item.id}`;
+    setInstallingKey(key);
+    try {
+      const res = await api.installMarketPlugin(item.sourceId, item.id);
+      setConfirmItem(null);
+      await onInstalled(res.manifest.id, Boolean(item.hasConfigFields));
+      host.toast(
+        item.hasUpdate
+          ? `已更新「${res.manifest.name}」至 v${res.manifest.version}`
+          : `已安装「${res.manifest.name}」v${res.manifest.version}`,
+      );
+    } catch (e) {
+      host.toast((e as Error).message || '安装失败', true);
+    } finally {
+      setInstallingKey(null);
+    }
+  };
+
+  const activeConfirm = confirmItem || cachedConfirmItem;
+
+  return (
+    <div className="space-y-3.5">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[180px]">
+          <Search
+            className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            style={{ color: 'var(--ink-subtle)' }}
+          />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索社区插件名称、标签或作者..."
+            className="w-full h-8 pl-8 pr-2.5 rounded-lg text-xs focus:outline-none"
+            style={{
+              background: 'var(--input-bg)',
+              border: '1px solid var(--glass-border)',
+              color: 'var(--ink)',
+            }}
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {host.isAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleOpenSources()}
+              className="h-8 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs cursor-pointer orbit-hover"
+              style={{
+                background: 'var(--pill-bg)',
+                border: '1px solid var(--glass-border)',
+              }}
+              title="管理 GitHub 插件市场源"
+            >
+              <GitBranch className="w-3.5 h-3.5" style={{ color: 'var(--brand)' }} />
+              <span>管理源</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void onRefresh(true)}
+            className="h-8 px-2.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs cursor-pointer orbit-hover disabled:opacity-50"
+            style={{
+              background: 'var(--pill-bg)',
+              border: '1px solid var(--glass-border)',
+            }}
+            title="从 GitHub 仓库拉取最新索引"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? '同步中...' : '刷新'}</span>
+          </button>
+        </div>
+      </div>
+
+      {sources.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          {sources
+            .filter((s) => s.enabled)
+            .map((s) => (
+              <span
+                key={s.id}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg"
+                style={{
+                  background: 'var(--pill-bg)',
+                  border: `1px solid ${s.ok ? 'var(--glass-border)' : 'rgba(239,68,68,0.35)'}`,
+                  color: s.ok ? 'var(--ink-muted)' : 'var(--danger)',
+                }}
+                title={s.error || `${s.repo}@${s.branch} (${s.channel || 'cache'})`}
+              >
+                {s.ok ? (
+                  <CheckCircle2 className="w-3 h-3 shrink-0" style={{ color: 'var(--ok)' }} />
+                ) : (
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                )}
+                <span className="font-mono">{s.repo}</span>
+                {s.ok && s.channel && (
+                  <span className="opacity-70">
+                    · {s.cached ? '缓存' : s.channel}
+                  </span>
+                )}
+                {!s.ok && <span className="truncate max-w-[160px]">· {s.error || '不可达'}</span>}
+              </span>
+            ))}
+        </div>
+      )}
+
+      {availableCategories.length > 2 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {availableCategories.map((cat) => {
+            const active = activeCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCategory(cat)}
+                className="h-6 px-2.5 rounded-full text-[11px] font-medium cursor-pointer transition-colors"
+                style={{
+                  background: active ? 'var(--brand-solid)' : 'var(--pill-bg)',
+                  color: active ? '#fff' : 'var(--ink-muted)',
+                  border: `1px solid ${active ? 'transparent' : 'var(--glass-border)'}`,
+                }}
+              >
+                {CATEGORY_LABELS[cat] || cat}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {error && (
+        <div
+          className="p-3 rounded-xl text-xs flex items-center justify-between gap-2"
+          style={{
+            background: 'rgba(239, 68, 68, 0.1)',
+            border: '1px solid rgba(239, 68, 68, 0.3)',
+            color: 'var(--danger)',
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void onRefresh(true)}
+            className="px-2 py-1 rounded-md text-[11px] shrink-0 cursor-pointer"
+            style={{ background: 'rgba(239, 68, 68, 0.16)' }}
+          >
+            重试
+          </button>
+        </div>
+      )}
+
+      {loading && !catalog ? (
+        <div
+          className="py-10 rounded-xl flex flex-col items-center justify-center gap-2 text-xs"
+          style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
+        >
+          <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--brand)' }} />
+          <span>正在从 GitHub 仓库拉取插件目录...</span>
+        </div>
+      ) : filteredPlugins.length === 0 ? (
+        <div
+          className="py-8 px-4 rounded-xl text-center space-y-1.5 text-xs"
+          style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
+        >
+          <Store className="w-5 h-5 mx-auto opacity-60" />
+          <div>{query ? '没有匹配的社区插件' : '当前启用的市场源暂无插件'}</div>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {filteredPlugins.map((item) => {
+            const key = `${item.sourceId}:${item.id}`;
+            const isInstalling = installingKey === key;
+            const isEsm = item.renderMode === 'esm';
+            const proxyHosts = item.proxyHosts || [];
+            const perms = item.permissions || [];
+
+            return (
+              <div
+                key={key}
+                className="p-3.5 rounded-xl space-y-2.5"
+                style={{
+                  background: 'var(--pill-bg)',
+                  border: `1px solid ${item.hasUpdate ? 'rgba(99,102,241,0.42)' : 'var(--glass-border)'}`,
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
+                      style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+                    >
+                      {getPluginIcon(item.icon || 'plug', 'w-4 h-4')}
+                    </span>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-xs leading-snug">{item.name}</span>
+                        <span className="kbd-chip font-mono text-[10px]">v{item.version}</span>
+                        {item.author && (
+                          <span className="text-[11px]" style={{ color: 'var(--ink-subtle)' }}>
+                            by {item.author}
+                          </span>
+                        )}
+                        {item.hasUpdate && (
+                          <span
+                            className="kbd-chip font-medium text-[10px]"
+                            style={{
+                              color: 'var(--brand)',
+                              background: 'rgba(99, 102, 241, 0.16)',
+                              borderColor: 'rgba(99, 102, 241, 0.35)',
+                            }}
+                          >
+                            可更新 (当前 v{item.installedVersion})
+                          </span>
+                        )}
+                        {item.installed && !item.hasUpdate && (
+                          <span
+                            className="kbd-chip text-[10px]"
+                            style={{
+                              color: 'var(--ok)',
+                              background: 'rgba(16, 185, 129, 0.14)',
+                              borderColor: 'rgba(16, 185, 129, 0.32)',
+                            }}
+                          >
+                            已安装
+                          </span>
+                        )}
+                        {!item.compatible && item.minOrbitVersion && (
+                          <span
+                            className="kbd-chip text-[10px]"
+                            style={{
+                              color: 'var(--warn)',
+                              background: 'rgba(245, 158, 11, 0.14)',
+                              borderColor: 'rgba(245, 158, 11, 0.32)',
+                            }}
+                          >
+                            需 Orbit ≥ v{item.minOrbitVersion}
+                          </span>
+                        )}
+                      </div>
+                      {item.description && (
+                        <div className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+                          {item.description}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {item.homepage && (
+                      <a
+                        href={item.homepage}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="h-7 w-7 rounded-lg inline-flex items-center justify-center orbit-hover"
+                        style={{ background: 'var(--pill-hover)', color: 'var(--ink-muted)' }}
+                        title="在 GitHub 查看源码与文档"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {host.isAdmin && item.installed && item.hasConfigFields && onOpenInstalledConfig && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenInstalledConfig(item.id)}
+                        className="h-7 px-2 rounded-lg inline-flex items-center justify-center gap-1 text-xs cursor-pointer orbit-hover"
+                        style={{ background: 'var(--pill-hover)', color: 'var(--ink)' }}
+                      >
+                        <Settings2 className="w-3 h-3" />
+                        <span>配置</span>
+                      </button>
+                    )}
+                    {host.isAdmin && !item.isBuiltinShadow && (
+                      <button
+                        type="button"
+                        disabled={isInstalling}
+                        onClick={() => setConfirmItem(item)}
+                        className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-all hover:brightness-110 disabled:opacity-50"
+                        style={
+                          item.hasUpdate || !item.installed
+                            ? { background: 'var(--brand-solid)', color: '#fff' }
+                            : { background: 'var(--pill-hover)', color: 'var(--ink)' }
+                        }
+                      >
+                        {isInstalling ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : item.hasUpdate ? (
+                          <ArrowUpCircle className="w-3.5 h-3.5" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>{item.hasUpdate ? '更新' : item.installed ? '重装' : '安装'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                  <span
+                    className="kbd-chip"
+                    style={
+                      isEsm
+                        ? {
+                            color: 'var(--warn)',
+                            borderColor: 'rgba(245, 158, 11, 0.3)',
+                            background: 'rgba(245, 158, 11, 0.1)',
+                          }
+                        : undefined
+                    }
+                  >
+                    {isEsm ? 'ESM 同源渲染' : 'iframe 沙箱'}
+                  </span>
+                  {perms.includes('kv') && (
+                    <span className="kbd-chip inline-flex items-center gap-1">
+                      <Database className="w-2.5 h-2.5" />
+                      KV 存储
+                    </span>
+                  )}
+                  {perms.includes('http:proxy') && (
+                    <span className="kbd-chip inline-flex items-center gap-1">
+                      <Globe className="w-2.5 h-2.5" />
+                      网络代理
+                    </span>
+                  )}
+                  {proxyHosts.map((h) => (
+                    <span
+                      key={h}
+                      className="kbd-chip font-mono"
+                      style={
+                        h === '*'
+                          ? {
+                              color: 'var(--warn)',
+                              borderColor: 'rgba(245, 158, 11, 0.3)',
+                            }
+                          : undefined
+                      }
+                    >
+                      {h === '*' ? '动态目标地址' : h}
+                    </span>
+                  ))}
+                  {(item.tags || []).map((tag) => (
+                    <span key={tag} className="kbd-chip opacity-80">
+                      #{tag}
+                    </span>
+                  ))}
+                  {item.sizeBytes ? (
+                    <span className="ml-auto font-mono" style={{ color: 'var(--ink-subtle)' }}>
+                      {formatBytes(item.sizeBytes)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Install / Update Permission & Security Review Modal */}
+      <CenteredModal
+        open={Boolean(host.isAdmin && confirmItem)}
+        onClose={() => !installingKey && setConfirmItem(null)}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-md p-5 space-y-4 text-xs"
+      >
+        {activeConfirm && (() => {
+          const key = `${activeConfirm.sourceId}:${activeConfirm.id}`;
+          const isBusy = installingKey === key;
+          const isEsm = activeConfirm.renderMode === 'esm';
+          const perms = activeConfirm.permissions || [];
+          const proxyHosts = activeConfirm.proxyHosts || [];
+
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+                  >
+                    {getPluginIcon(activeConfirm.icon || 'plug', 'w-4 h-4')}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold truncate">
+                      {activeConfirm.hasUpdate ? '确认更新插件' : activeConfirm.installed ? '确认重新安装插件' : '确认安装社区插件'}
+                    </h3>
+                    <div className="text-[11px] font-mono truncate" style={{ color: 'var(--ink-muted)' }}>
+                      {activeConfirm.id} · v{activeConfirm.version}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setConfirmItem(null)}
+                  className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div
+                className="p-3 rounded-xl space-y-2"
+                style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: 'var(--ink-muted)' }}>来源仓库</span>
+                  <span className="font-mono truncate">{activeConfirm.sourceRepo}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: 'var(--ink-muted)' }}>渲染隔离</span>
+                  <span className="inline-flex items-center gap-1 font-medium" style={{ color: isEsm ? 'var(--warn)' : 'var(--ok)' }}>
+                    {isEsm ? <ShieldAlert className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                    {isEsm ? 'ESM 同源 DOM（需充分信任源码）' : 'iframe 沙箱隔离'}
+                  </span>
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="shrink-0" style={{ color: 'var(--ink-muted)' }}>申请权限</span>
+                  <span className="text-right">
+                    {perms.length > 0 ? perms.join(' / ') : '无特殊权限'}
+                  </span>
+                </div>
+                {proxyHosts.length > 0 && (
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="shrink-0" style={{ color: 'var(--ink-muted)' }}>网络代理目标</span>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {proxyHosts.map((h) => (
+                        <span key={h} className="kbd-chip font-mono text-[10px]">
+                          {h === '*' ? '用户配置地址' : h}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {activeConfirm.sha256 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="shrink-0" style={{ color: 'var(--ink-muted)' }}>SHA-256 校验</span>
+                    <span className="font-mono text-[10px] truncate max-w-[210px]" title={activeConfirm.sha256}>
+                      {activeConfirm.sha256.slice(0, 16)}…{activeConfirm.sha256.slice(-8)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {!activeConfirm.compatible && activeConfirm.minOrbitVersion && (
+                <div
+                  className="p-2.5 rounded-lg text-[11px] flex items-start gap-2"
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.32)',
+                    color: 'var(--warn)',
+                  }}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    该插件声明最低需要 Orbit v{activeConfirm.minOrbitVersion}（当前为 v{catalog?.orbitVersion}），部分能力可能受限。
+                  </span>
+                </div>
+              )}
+
+              {activeConfirm.installed && (
+                <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                  升级或重装仅替换插件代码文件，原有配置参数与用户 KV 数据将自动保留。
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setConfirmItem(null)}
+                  className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                  style={{ background: 'var(--pill-hover)' }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleConfirmInstall(activeConfirm)}
+                  className="h-8 px-3.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--brand-solid)' }}
+                >
+                  {isBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isBusy ? '下载并校验中...' : activeConfirm.hasUpdate ? '确认更新' : '确认安装'}</span>
+                </button>
+              </div>
+            </>
+          );
+        })()}
+      </CenteredModal>
+
+      {/* GitHub Marketplace Sources Manager Modal */}
+      <CenteredModal
+        open={Boolean(host.isAdmin && sourcesOpen)}
+        onClose={() => !sourcesSaving && setSourcesOpen(false)}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-xl max-h-[86vh] overflow-y-auto p-5 space-y-4 text-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold">插件市场仓库源</h3>
+            <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              支持添加任意符合 registry.json 规范的 GitHub 仓库，内置多镜像自动降级加速
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={sourcesSaving}
+            onClick={() => setSourcesOpen(false)}
+            className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {sourcesLoading ? (
+          <div className="py-6 flex items-center justify-center gap-2" style={{ color: 'var(--ink-muted)' }}>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>加载源配置...</span>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {sourcesDraft.map((src, idx) => (
+              <div
+                key={src.id || `${src.repo}-${idx}`}
+                className="p-3 rounded-xl space-y-2.5"
+                style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={src.enabled}
+                      onChange={(e) =>
+                        setSourcesDraft((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, enabled: e.target.checked } : item)),
+                        )
+                      }
+                      className="accent-indigo-500"
+                    />
+                    <span className="font-medium truncate">{src.name}</span>
+                    {src.builtin && <span className="kbd-chip text-[10px]">官方源</span>}
+                  </label>
+
+                  {!src.builtin && (
+                    <button
+                      type="button"
+                      onClick={() => setSourcesDraft((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1 rounded-md orbit-hover cursor-pointer"
+                      style={{ color: 'var(--danger)' }}
+                      title="删除此源"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      GitHub 仓库 / URL
+                    </div>
+                    <input
+                      type="text"
+                      value={src.repo}
+                      disabled={src.builtin}
+                      onChange={(e) =>
+                        setSourcesDraft((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, repo: e.target.value } : item)),
+                        )
+                      }
+                      className="w-full h-8 px-2.5 rounded-lg font-mono text-[11px] focus:outline-none disabled:opacity-60"
+                      style={{
+                        background: 'var(--input-bg)',
+                        border: '1px solid var(--glass-border)',
+                        color: 'var(--ink)',
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      拉取通道
+                    </div>
+                    <OrbitSelect
+                      size="sm"
+                      value={src.mirror || 'auto'}
+                      options={MIRROR_OPTIONS}
+                      onChange={(v) =>
+                        setSourcesDraft((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, mirror: v as MarketMirrorMode } : item,
+                          ),
+                        )
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+
+                {(src.mirror === 'custom' || src.mirror === 'auto') && (
+                  <div className="space-y-1">
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      自定义加速反代前缀（可选，如 https://gh-proxy.com/）
+                    </div>
+                    <input
+                      type="text"
+                      value={src.customMirror || ''}
+                      placeholder="留空则使用内置多镜像通道"
+                      onChange={(e) =>
+                        setSourcesDraft((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, customMirror: e.target.value } : item,
+                          ),
+                        )
+                      }
+                      className="w-full h-8 px-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
+                      style={{
+                        background: 'var(--input-bg)',
+                        border: '1px solid var(--glass-border)',
+                        color: 'var(--ink)',
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div
+          className="p-3 rounded-xl space-y-2.5"
+          style={{ background: 'var(--code-bg)', border: '1px dashed var(--glass-border)' }}
+        >
+          <div className="font-medium text-xs flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" style={{ color: 'var(--brand)' }} />
+            <span>添加第三方 GitHub 市场源</span>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={newRepo}
+              onChange={(e) => setNewRepo(e.target.value)}
+              placeholder="owner/repo 或 registry.json URL"
+              className="h-8 px-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
+              style={{
+                background: 'var(--input-bg)',
+                border: '1px solid var(--glass-border)',
+                color: 'var(--ink)',
+              }}
+            />
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="显示名称（可选）"
+              className="h-8 px-2.5 rounded-lg text-[11px] focus:outline-none"
+              style={{
+                background: 'var(--input-bg)',
+                border: '1px solid var(--glass-border)',
+                color: 'var(--ink)',
+              }}
+            />
+            <input
+              type="text"
+              value={newBranch}
+              onChange={(e) => setNewBranch(e.target.value)}
+              placeholder="分支（默认 main）"
+              className="h-8 px-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
+              style={{
+                background: 'var(--input-bg)',
+                border: '1px solid var(--glass-border)',
+                color: 'var(--ink)',
+              }}
+            />
+            <OrbitSelect
+              size="sm"
+              value={newMirror}
+              options={MIRROR_OPTIONS}
+              onChange={(v) => setNewMirror(v as MarketMirrorMode)}
+              className="w-full"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newCustomMirror}
+              onChange={(e) => setNewCustomMirror(e.target.value)}
+              placeholder="自定义加速前缀（可选，如 https://gh-proxy.com/）"
+              className="flex-1 h-8 px-2.5 rounded-lg font-mono text-[11px] focus:outline-none"
+              style={{
+                background: 'var(--input-bg)',
+                border: '1px solid var(--glass-border)',
+                color: 'var(--ink)',
+              }}
+            />
+            <button
+              type="button"
+              onClick={handleAddSourceToDraft}
+              className="h-8 px-3 rounded-lg inline-flex items-center justify-center gap-1 font-medium cursor-pointer shrink-0 orbit-hover"
+              style={{ background: 'var(--pill-hover)', color: 'var(--ink)' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>加入列表</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={sourcesSaving}
+            onClick={() => setSourcesOpen(false)}
+            className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+            style={{ background: 'var(--pill-hover)' }}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={sourcesSaving}
+            onClick={() => void handleSaveSources()}
+            className="h-8 px-3.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+            style={{ background: 'var(--brand-solid)' }}
+          >
+            {sourcesSaving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Check className="w-3.5 h-3.5" />
+            )}
+            <span>保存并刷新</span>
+          </button>
+        </div>
+      </CenteredModal>
+    </div>
+  );
+}

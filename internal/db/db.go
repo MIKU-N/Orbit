@@ -35,39 +35,9 @@ const DefaultSettingsJSON = `{
   "bingAuto": false,
   "enableTilt": true,
   "enableAnimations": true,
-  "showSeconds": false,
   "dockStyle": "card",
   "searchIconOnly": false,
   "allowGuest": true,
-  "weatherCity": "Shanghai",
-  "weatherLabel": "上海",
-  "weatherConfig": {
-    "label": "上海",
-    "query": "上海",
-    "lat": 31.2304,
-    "lon": 121.4737,
-    "unit": "C",
-    "style": "standard",
-    "customText": "",
-    "showFeelsLike": true,
-    "showHumidity": true,
-    "showWind": false,
-    "showPrecip": false,
-    "showPressure": false,
-    "showHiLo": true,
-    "forecastDays": 2,
-    "refreshMinutes": 30
-  },
-  "hitokotoConfig": {
-    "mode": "auto",
-    "apiUrl": "",
-    "types": ["a", "d", "i", "k"],
-    "autoRotate": true,
-    "intervalSeconds": 30,
-    "showAuthor": true,
-    "align": "center",
-    "customQuotes": []
-  },
   "monitorConfig": {
     "title": "",
     "showNetSpeed": true,
@@ -92,16 +62,11 @@ const DefaultSettingsJSON = `{
     "showInTopBar": false
   },
   "visibleItems": {
-    "clock": true,
     "search": true,
-    "weather": true,
     "monitor": true,
-    "hitokoto": true,
     "bookmarks": true
   },
-  "cardlessItems": {
-    "clock": true
-  },
+  "cardlessItems": {},
   "hasCustomLayout": false,
   "layout": null,
   "engines": [

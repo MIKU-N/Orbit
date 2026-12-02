@@ -97,8 +97,8 @@ docker run -d \
 从 [GitHub Releases](https://github.com/MIKU-N/Orbit/releases/latest) 下载对应平台文件：
 
 ```bash
-chmod +x orbit-v0.2.3-linux-amd64
-ORBIT_ADDR=:8080 ORBIT_DATA_DIR=./data ./orbit-v0.2.3-linux-amd64
+chmod +x orbit-v0.3.0-linux-amd64
+ORBIT_ADDR=:8080 ORBIT_DATA_DIR=./data ./orbit-v0.3.0-linux-amd64
 ```
 
 ---

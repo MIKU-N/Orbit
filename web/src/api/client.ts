@@ -7,7 +7,8 @@ import type {
   ClipItem,
   ClipsResponse,
   FilesResponse,
-  HitokotoQuote,
+  MarketCatalogResponse,
+  MarketSource,
   PluginManifest,
   PluginStateRecord,
   PluginStyleOverride,
@@ -19,8 +20,6 @@ import type {
   SystemMetrics,
   User,
   UserSettings,
-  WeatherLocation,
-  WeatherPayload,
 } from '../types';
 
 export class APIError extends Error {
@@ -105,13 +104,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getPublicConfig: () => req<PublicConfig>('/api/public/config'),
-  getPublicWeather: () => req<WeatherPayload>('/api/public/weather'),
   authStatus: () => req<AuthStatus>('/api/auth/status'),
   setup: (username: string, password: string) =>
     req<{ user: User }>('/api/auth/setup', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
+  completeOnboarding: () => req<{ ok: boolean }>('/api/auth/onboarding/complete', { method: 'POST' }),
   login: (username: string, password: string) =>
     req<{ user: User }>('/api/auth/login', {
       method: 'POST',
@@ -544,59 +543,6 @@ export const api = {
     req<{ metrics: SystemMetrics }>(
       mount ? `/api/system/metrics?mount=${encodeURIComponent(mount)}` : '/api/system/metrics',
     ),
-  searchWeatherLocations: (q: string) =>
-    req<{ results: WeatherLocation[] }>(`/api/weather/search?q=${encodeURIComponent(q)}`),
-  locateWeather: (coords?: { lat: number; lon: number }) => {
-    const params = new URLSearchParams();
-    if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lon)) {
-      params.set('lat', String(coords.lat));
-      params.set('lon', String(coords.lon));
-    }
-    const qs = params.toString();
-    return req<{ location: WeatherLocation; method: 'gps' | 'ip' }>(
-      `/api/weather/locate${qs ? `?${qs}` : ''}`,
-    );
-  },
-  getWeather: (
-    opts:
-      | string
-      | {
-          city?: string;
-          label?: string;
-          stationId?: string;
-          lat?: number;
-          lon?: number;
-          provider?: string;
-          caiyunToken?: string;
-          refresh?: boolean;
-        },
-  ) => {
-    if (typeof opts === 'string') {
-      return req<WeatherPayload>(`/api/weather?city=${encodeURIComponent(opts)}`);
-    }
-    const params = new URLSearchParams();
-    if (opts.lat !== undefined && opts.lon !== undefined) {
-      params.set('lat', String(opts.lat));
-      params.set('lon', String(opts.lon));
-    }
-    if (opts.city) params.set('city', opts.city);
-    if (opts.label) params.set('label', opts.label);
-    if (opts.stationId) params.set('station_id', opts.stationId);
-    if (opts.provider) params.set('provider', opts.provider);
-    if (opts.caiyunToken) params.set('token', opts.caiyunToken);
-    if (opts.refresh) params.set('refresh', '1');
-    return req<WeatherPayload>(`/api/weather?${params.toString()}`);
-  },
-  getHitokoto: (opts?: { mode?: 'auto' | 'api' | 'builtin'; types?: string[]; apiUrl?: string; exclude?: string }) => {
-    const params = new URLSearchParams();
-    if (opts?.mode) params.set('mode', opts.mode);
-    if (opts?.types?.length) params.set('types', opts.types.join(','));
-    if (opts?.apiUrl?.trim()) params.set('api_url', opts.apiUrl.trim());
-    if (opts?.exclude) params.set('exclude', opts.exclude);
-    const qs = params.toString();
-    return req<HitokotoQuote>(`/api/hitokoto${qs ? `?${qs}` : ''}`);
-  },
-  listBuiltinHitokoto: () => req<{ quotes: HitokotoQuote[] }>('/api/hitokoto/builtin'),
 
   listPlugins: () => req<{ plugins: PluginStateRecord[] }>('/api/plugins'),
   updatePlugin: (
@@ -644,6 +590,22 @@ export const api = {
     req<{ ok: boolean }>(`/api/plugins/external/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  listMarketSources: () => req<{ sources: MarketSource[] }>('/api/plugins/market/sources'),
+  saveMarketSources: (sources: MarketSource[]) =>
+    req<{ ok: boolean; sources: MarketSource[] }>('/api/plugins/market/sources', {
+      method: 'PUT',
+      body: JSON.stringify({ sources }),
+    }),
+  getMarketCatalog: (refresh = false) =>
+    req<MarketCatalogResponse>(`/api/plugins/market/catalog${refresh ? '?refresh=1' : ''}`),
+  installMarketPlugin: (sourceId: string, pluginId: string) =>
+    req<{ ok: boolean; channel: string; manifest: PluginManifest; plugins: PluginStateRecord[] }>(
+      '/api/plugins/market/install',
+      {
+        method: 'POST',
+        body: JSON.stringify({ sourceId, pluginId }),
+      },
+    ),
 
   getPluginKV: (id: string, key?: string) =>
     key

@@ -1,6 +1,6 @@
 export type NetworkZone = 'lan' | 'tailscale' | 'wan';
 
-export type BuiltinLayoutItemId = 'clock' | 'search' | 'weather' | 'monitor' | 'hitokoto' | 'bookmarks';
+export type BuiltinLayoutItemId = 'search' | 'monitor' | 'bookmarks';
 export type LayoutItemId = string;
 
 export interface LayoutBox {
@@ -55,47 +55,6 @@ export interface LocalWallpaperItem {
   id: string;
   name: string;
   url: string;
-}
-
-export type WeatherProvider = 'auto' | 'china' | 'caiyun';
-
-export interface WeatherConfig {
-  label: string;
-  query: string;
-  stationId?: string;
-  lat?: number;
-  lon?: number;
-  provider?: WeatherProvider;
-  caiyunToken?: string;
-  unit: 'C' | 'F';
-  style?: 'standard' | 'banner';
-  customText?: string;
-  showFeelsLike: boolean;
-  showHumidity: boolean;
-  showWind: boolean;
-  showPrecip: boolean;
-  showPressure: boolean;
-  showHiLo: boolean;
-  forecastDays: 0 | 2 | 3;
-  refreshMinutes: 15 | 30 | 60;
-}
-
-export interface HitokotoQuote {
-  text: string;
-  from: string;
-  from_who: string;
-  source: 'api' | 'builtin' | 'custom';
-}
-
-export interface HitokotoConfig {
-  mode: 'auto' | 'api' | 'builtin';
-  apiUrl: string;
-  types: string[];
-  autoRotate: boolean;
-  intervalSeconds: 10 | 20 | 30 | 60 | 300;
-  showAuthor: boolean;
-  align: 'left' | 'center';
-  customQuotes: string[];
 }
 
 export type MonitorMetricKey =
@@ -172,14 +131,9 @@ export interface UserSettings {
   bingAuto: boolean;
   enableTilt: boolean;
   enableAnimations: boolean;
-  showSeconds: boolean;
   dockStyle: 'card' | 'icon';
   searchIconOnly: boolean;
   allowGuest: boolean;
-  weatherCity: string;
-  weatherLabel: string;
-  weatherConfig: WeatherConfig;
-  hitokotoConfig: HitokotoConfig;
   monitorConfig: MonitorConfig;
   footer: FooterConfig;
   siteConfig?: SiteConfig;
@@ -213,15 +167,10 @@ export interface PublicConfig {
   bingAuto?: boolean;
   enableTilt?: boolean;
   enableAnimations?: boolean;
-  showSeconds?: boolean;
   searchIconOnly?: boolean;
   engines?: SearchEngine[];
   activeEngineId?: string;
   defaultEngineId?: string;
-  weatherConfig?: WeatherConfig;
-  weatherCity?: string;
-  weatherLabel?: string;
-  hitokotoConfig?: HitokotoConfig;
   footer?: FooterConfig;
   siteConfig?: SiteConfig;
   cardlessItems?: Record<string, boolean>;
@@ -243,6 +192,7 @@ export interface AuthStatus {
   version?: string;
   initialized: boolean;
   authenticated: boolean;
+  onboarding_pending?: boolean;
   user: User | null;
   detected_zone: NetworkZone;
   client_ip: string;
@@ -375,49 +325,6 @@ export interface SystemMetrics {
   hostname: string;
 }
 
-export interface WeatherLocation {
-  name: string;
-  display_name: string;
-  city: string;
-  admin: string;
-  country: string;
-  station_id?: string;
-  lat: number;
-  lon: number;
-}
-
-export interface WeatherDay {
-  date: string;
-  label: string;
-  cond: string;
-  kind: 'clear' | 'cloud' | 'rain' | 'snow' | 'storm';
-  temp_min_c: number;
-  temp_max_c: number;
-  precip_prob: number;
-}
-
-export interface WeatherPayload {
-  city: string;
-  lat: number;
-  lon: number;
-  temp_c: number;
-  feels_like_c: number;
-  cond: string;
-  kind: 'clear' | 'cloud' | 'rain' | 'snow' | 'storm';
-  is_day: boolean;
-  humidity: number;
-  wind_kmh: number;
-  pressure_hpa: number;
-  temp_min_c: number;
-  temp_max_c: number;
-  precip_prob: number;
-  daily: WeatherDay[];
-  slots: { label: string; temp: string }[];
-  updated_at: string;
-  source?: string;
-  fallback: boolean;
-}
-
 export interface BingWallpaperItem {
   idx: number;
   title: string;
@@ -545,6 +452,7 @@ export interface ProxyRule {
   method: string;
   url: string;
   headers?: Record<string, string>;
+  body?: string;
   timeoutMs?: number;
   public?: boolean;
 }
@@ -587,4 +495,72 @@ export interface PluginStateRecord {
   config: Record<string, unknown>;
   visibility?: PluginVisibilityOverride;
   style?: PluginStyleOverride;
+}
+
+export type MarketMirrorMode = 'auto' | 'jsdelivr' | 'direct' | 'custom';
+
+export interface MarketSource {
+  id: string;
+  name: string;
+  repo: string;
+  branch: string;
+  registryPath: string;
+  mirror: MarketMirrorMode;
+  customMirror?: string;
+  enabled: boolean;
+  builtin?: boolean;
+}
+
+export interface MarketSourceStatus {
+  id: string;
+  name: string;
+  repo: string;
+  branch: string;
+  mirror: MarketMirrorMode;
+  enabled: boolean;
+  builtin?: boolean;
+  ok: boolean;
+  cached: boolean;
+  channel?: string;
+  updatedAt?: string;
+  pluginCount: number;
+  error?: string;
+}
+
+export interface MarketCatalogItem {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  icon: string;
+  category: string;
+  tags?: string[];
+  minOrbitVersion?: string;
+  renderMode?: 'iframe' | 'esm' | string;
+  permissions?: string[];
+  proxyHosts?: string[];
+  hasConfigFields?: boolean;
+  hasSecretFields?: boolean;
+  downloadPath?: string;
+  downloadUrl?: string;
+  sha256?: string;
+  sizeBytes?: number;
+  homepage?: string;
+  updatedAt?: string;
+  sourceId: string;
+  sourceName: string;
+  sourceRepo: string;
+  installed: boolean;
+  installedVersion?: string;
+  hasUpdate: boolean;
+  compatible: boolean;
+  isBuiltinShadow?: boolean;
+}
+
+export interface MarketCatalogResponse {
+  orbitVersion: string;
+  sources: MarketSourceStatus[];
+  plugins: MarketCatalogItem[];
+  recommendedIds?: string[];
 }

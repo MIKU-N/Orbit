@@ -835,7 +835,7 @@ html.orbit-theme-fade .orbit-shell select {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 16px 16px 18px 16px;
+    padding: 16px 16px 76px 16px;
     min-height: auto !important;
   }
   .canvas-item {

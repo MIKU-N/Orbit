@@ -38,6 +38,7 @@ type Kernel struct {
 	hub    *Hub
 	bing   *BingService
 	fonts  *BuiltinFontService
+	market *MarketplaceService
 	client *http.Client
 
 	mu           sync.RWMutex
@@ -59,6 +60,7 @@ func New(conn *sql.DB, cfg *config.Config) *Kernel {
 		hub:       NewHub(),
 		bing:      NewBingService(cfg.DataDir),
 		fonts:     NewBuiltinFontService(cfg.DataDir),
+		market:    NewMarketplaceService(cfg.DataDir),
 		client:    &http.Client{Timeout: 5 * time.Second, Transport: NewDirectLANTransport(true)},
 		builtins:  make(map[string]plugin.Plugin),
 		externals: make(map[string]*externalPluginEntry),

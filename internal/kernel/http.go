@@ -359,6 +359,7 @@ func (k *Kernel) Routes() http.Handler {
 	// Auth & Sub-account Share Control
 	mux.HandleFunc("GET /api/auth/status", k.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/setup", k.handleSetup)
+	mux.HandleFunc("POST /api/auth/onboarding/complete", k.RequireAuth(k.handleCompleteOnboarding))
 	mux.HandleFunc("POST /api/auth/login", k.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", k.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", k.RequireAuth(k.handleMe))
@@ -391,7 +392,7 @@ func (k *Kernel) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/assets/{category}/{name}", k.RequireAuth(k.handleDeleteAsset))
 	mux.HandleFunc("POST /api/assets/batch-delete", k.RequireAuth(k.handleBatchDeleteAssets))
 
-	// Plugin Management (Core / Official / Community)
+	// Plugin Management (Core / Official / Community / Marketplace)
 	mux.HandleFunc("GET /api/plugins", k.RequireAuth(k.handleListPlugins))
 	mux.HandleFunc("PATCH /api/plugins/{id}", k.RequireAuth(k.handlePatchPlugin))
 	mux.HandleFunc("DELETE /api/plugins/{id}", k.RequireAuth(k.handleUninstallPlugin))
@@ -399,6 +400,10 @@ func (k *Kernel) Routes() http.Handler {
 	mux.HandleFunc("POST /api/plugins/external/install", k.RequireAuth(k.handleInstallExternalPlugin))
 	mux.HandleFunc("POST /api/plugins/external/reload", k.RequireAuth(k.handleReloadExternalPlugins))
 	mux.HandleFunc("DELETE /api/plugins/external/{id}", k.RequireAuth(k.handleDeleteExternalPlugin))
+	mux.HandleFunc("GET /api/plugins/market/sources", k.RequireAuth(k.handleListMarketSources))
+	mux.HandleFunc("PUT /api/plugins/market/sources", k.RequireAuth(k.handleSaveMarketSources))
+	mux.HandleFunc("GET /api/plugins/market/catalog", k.RequireAuth(k.handleMarketCatalog))
+	mux.HandleFunc("POST /api/plugins/market/install", k.RequireAuth(k.handleMarketInstall))
 
 	mux.HandleFunc("GET /api/p/{id}/assets/{path...}", k.handleExternalAsset)
 	mux.HandleFunc("GET /api/p/{id}/kv", k.RequireAuth(k.handleExternalKV))

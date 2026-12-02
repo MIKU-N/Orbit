@@ -80,6 +80,19 @@ export function mergePluginRecords(
   return result;
 }
 
+export const DEFAULT_WIDGET_ORDER: Record<string, number> = {
+  clock: 10,
+  search: 20,
+  weather: 30,
+  monitor: 40,
+  hitokoto: 50,
+  bookmarks: 60,
+};
+
+export function getDefaultWidgetOrder(key: string): number {
+  return DEFAULT_WIDGET_ORDER[key] ?? 100;
+}
+
 export function getWidgetLayoutKey(pluginId: string, widgetId: string, layoutKey?: string): string {
   return layoutKey && layoutKey.trim() ? layoutKey.trim() : `${pluginId}:${widgetId}`;
 }
@@ -138,7 +151,13 @@ export function resolveWidgets(
     }
   }
 
-  return out;
+  return out
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const diff = getDefaultWidgetOrder(a.item.key) - getDefaultWidgetOrder(b.item.key);
+      return diff !== 0 ? diff : a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
 }
 
 export function resolveDrawers(

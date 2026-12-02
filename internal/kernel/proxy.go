@@ -1,20 +1,28 @@
 package kernel
 
 import (
+	"crypto/md5"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"orbit/internal/plugin"
 )
 
-var _, tailscaleProxyBypassCIDR, _ = net.ParseCIDR("100.64.0.0/10")
+var (
+	_, tailscaleProxyBypassCIDR, _ = net.ParseCIDR("100.64.0.0/10")
+	proxyPlaceholderRe             = regexp.MustCompile(`\{\{([^{}]+)\}\}`)
+)
 
 // NewDirectLANTransport bypasses HTTP_PROXY/HTTPS_PROXY for private LAN,
 // Tailscale CGNAT, loopback, and .local/.lan/.internal hosts while preserving
@@ -92,7 +100,14 @@ func (k *Kernel) executePluginProxy(w http.ResponseWriter, r *http.Request, m pl
 	}
 
 	var body io.Reader
-	if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch {
+	if rule.Body != "" {
+		expandedBody := expandTemplate(rule.Body, vars)
+		if proxyPlaceholderRe.MatchString(expandedBody) {
+			plugin.WriteErr(w, http.StatusBadRequest, "插件尚未配置所需参数（例如地址或密钥）")
+			return
+		}
+		body = strings.NewReader(expandedBody)
+	} else if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch {
 		body = io.LimitReader(r.Body, 1<<20)
 	}
 
@@ -107,11 +122,18 @@ func (k *Kernel) executePluginProxy(w http.ResponseWriter, r *http.Request, m pl
 		return
 	}
 	reqProxy.Header.Set("User-Agent", "Orbit-PluginProxy/1.0")
-	if ct := r.Header.Get("Content-Type"); ct != "" && body != nil {
-		reqProxy.Header.Set("Content-Type", ct)
+	if rule.Body == "" {
+		if ct := r.Header.Get("Content-Type"); ct != "" && body != nil {
+			reqProxy.Header.Set("Content-Type", ct)
+		}
 	}
 	for hk, hv := range rule.Headers {
-		reqProxy.Header.Set(hk, expandTemplate(hv, vars))
+		expandedHV := expandTemplate(hv, vars)
+		if proxyPlaceholderRe.MatchString(expandedHV) {
+			plugin.WriteErr(w, http.StatusBadRequest, "插件尚未配置所需参数（例如地址或密钥）")
+			return
+		}
+		reqProxy.Header.Set(hk, expandedHV)
 	}
 
 	client := k.HTTPClient(timeout, true)
@@ -137,11 +159,20 @@ func (k *Kernel) executePluginProxy(w http.ResponseWriter, r *http.Request, m pl
 	_, _ = w.Write(respBytes)
 }
 
+func isHTTPURL(s string) bool {
+	low := strings.ToLower(strings.TrimSpace(s))
+	return strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://")
+}
+
 func (k *Kernel) resolvePluginProxyVars(r *http.Request, pluginID string, userID int64) map[string]string {
 	vars := make(map[string]string)
 	for kName, v := range k.PluginConfig(pluginID) {
 		if str, ok := toString(v); ok && str != "" {
-			vars[kName] = strings.TrimRight(str, "/")
+			if isHTTPURL(str) {
+				vars[kName] = strings.TrimRight(str, "/")
+			} else {
+				vars[kName] = str
+			}
 		}
 	}
 	if userID > 0 {
@@ -166,11 +197,73 @@ func (k *Kernel) resolvePluginProxyVars(r *http.Request, pluginID string, userID
 }
 
 func expandTemplate(tpl string, vars map[string]string) string {
-	out := tpl
-	for k, v := range vars {
-		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
-	}
-	return out
+	return proxyPlaceholderRe.ReplaceAllStringFunc(tpl, func(match string) string {
+		inner := strings.TrimSpace(match[2 : len(match)-2])
+		if inner == "" {
+			return match
+		}
+		parts := strings.Split(inner, ":")
+		keyExpr := strings.TrimSpace(parts[len(parts)-1])
+		transforms := parts[:len(parts)-1]
+
+		hasTrim := false
+		for _, tr := range transforms {
+			if strings.TrimSpace(tr) == "trim" {
+				hasTrim = true
+				break
+			}
+		}
+
+		val := ""
+		found := false
+		for _, candidate := range strings.Split(keyExpr, "|") {
+			key := strings.TrimSpace(candidate)
+			if key == "" {
+				continue
+			}
+			if v, ok := vars[key]; ok {
+				if hasTrim {
+					if strings.TrimSpace(v) == "" {
+						continue
+					}
+				} else if v == "" {
+					continue
+				}
+				val = v
+				found = true
+				break
+			}
+		}
+		if !found {
+			return match
+		}
+
+		for i := len(transforms) - 1; i >= 0; i-- {
+			switch strings.TrimSpace(transforms[i]) {
+			case "trim":
+				val = strings.TrimSpace(val)
+			case "url":
+				val = url.QueryEscape(val)
+			case "md5":
+				sum := md5.Sum([]byte(val))
+				val = hex.EncodeToString(sum[:])
+			case "MD5", "md5upper":
+				sum := md5.Sum([]byte(val))
+				val = strings.ToUpper(hex.EncodeToString(sum[:]))
+			case "sha256":
+				sum := sha256.Sum256([]byte(val))
+				val = hex.EncodeToString(sum[:])
+			case "base64":
+				val = base64.StdEncoding.EncodeToString([]byte(val))
+			default:
+				return match
+			}
+		}
+		if val == "" {
+			return match
+		}
+		return val
+	})
 }
 
 func unmarshalScalar(raw json.RawMessage, out *string) error {

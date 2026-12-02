@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getDefaultWidgetOrder } from '../sdk/registry';
 import type { ResolvedWidget } from '../sdk/types';
 import type { FreeLayoutMap, LayoutBox, LayoutItemId, UserSettings } from '../types';
 
@@ -97,7 +98,7 @@ function wereOriginallySideBySide(a: PlacedRect, b: PlacedRect): boolean {
   return Math.abs(a.origTop - b.origTop) <= maxH * 0.7;
 }
 
-function setStyleIfChanged(el: HTMLElement, prop: 'left' | 'top' | 'width' | 'height' | 'zIndex', val: string) {
+function setStyleIfChanged(el: HTMLElement, prop: 'left' | 'top' | 'width' | 'height' | 'zIndex' | 'order', val: string) {
   if (el.style[prop] !== val) {
     el.style[prop] = val;
   }
@@ -471,17 +472,42 @@ export function useFreeLayout({
 
     if (isMobileViewport()) {
       if (canvas.style.minHeight !== '') canvas.style.minHeight = '';
-      for (const rw of visibleWidgets) {
+      const savedLayout = settings.hasCustomLayout
+        ? localLayoutRef.current || settings.layout
+        : null;
+      const ordered = visibleWidgets
+        .map((rw, idx) => ({
+          rw,
+          idx,
+          box: savedLayout?.[rw.key] || null,
+        }))
+        .sort((a, b) => {
+          if (a.box && b.box) {
+            const topDiff = a.box.top - b.box.top;
+            if (Math.abs(topDiff) > 24) return topDiff;
+            const leftDiff = a.box.left - b.box.left;
+            if (Math.abs(leftDiff) > 4) return leftDiff;
+          } else if (a.box && !b.box) {
+            return -1;
+          } else if (!a.box && b.box) {
+            return 1;
+          }
+          const defDiff = getDefaultWidgetOrder(a.rw.key) - getDefaultWidgetOrder(b.rw.key);
+          return defDiff !== 0 ? defDiff : a.idx - b.idx;
+        });
+
+      ordered.forEach(({ rw }, orderIdx) => {
         const el = document.getElementById(`item-${rw.key}`);
         if (el) {
           setStyleIfChanged(el, 'left', '');
           setStyleIfChanged(el, 'top', '');
           setStyleIfChanged(el, 'width', '');
           setStyleIfChanged(el, 'height', '');
+          setStyleIfChanged(el, 'order', String(orderIdx));
           if (!el.dataset.elevated) setStyleIfChanged(el, 'zIndex', '');
           delete el.dataset.customHeight;
         }
-      }
+      });
       return;
     }
 
@@ -659,6 +685,7 @@ export function useFreeLayout({
       setStyleIfChanged(p.el, 'left', `${Math.round(p.left)}px`);
       setStyleIfChanged(p.el, 'top', `${Math.round(p.top)}px`);
       setStyleIfChanged(p.el, 'width', `${Math.round(p.w)}px`);
+      setStyleIfChanged(p.el, 'order', '');
       if (!p.el.dataset.elevated) {
         setStyleIfChanged(p.el, 'zIndex', String(p.z));
       }
@@ -670,7 +697,7 @@ export function useFreeLayout({
     if (canvas.style.minHeight !== nextMinHStr) {
       canvas.style.minHeight = nextMinHStr;
     }
-  }, [canvasRef, computeDefaultLayout, getMinH, settings.hasCustomLayout, visibleWidgets]);
+  }, [canvasRef, computeDefaultLayout, getMinH, settings.hasCustomLayout, settings.layout, visibleWidgets]);
 
   useEffect(() => {
     const raf = requestAnimationFrame(applyFreeLayout);

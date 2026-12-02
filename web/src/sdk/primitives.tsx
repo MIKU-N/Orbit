@@ -6,8 +6,11 @@ import {
   Clock,
   CloudSun,
   Cpu,
+  Droplets,
   FolderUp,
+  Gauge,
   Globe,
+  Home,
   LayoutGrid,
   Palette,
   Plug,
@@ -16,6 +19,7 @@ import {
   Settings,
   UploadCloud,
   User,
+  Zap,
 } from 'lucide-react';
 
 export { MotionCard, type MotionCardHandle } from './components/MotionCard';
@@ -110,6 +114,14 @@ export function getPluginIcon(name: string, className = 'w-4 h-4'): React.ReactN
       return <Globe className={className} />;
     case 'quote':
       return <Quote className={className} />;
+    case 'zap':
+      return <Zap className={className} />;
+    case 'droplets':
+      return <Droplets className={className} />;
+    case 'home':
+      return <Home className={className} />;
+    case 'gauge':
+      return <Gauge className={className} />;
     case 'plug':
     default:
       return <Plug className={className} />;

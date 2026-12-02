@@ -1,7 +1,11 @@
 package kernel_test
 
 import (
+	"archive/zip"
 	"bytes"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -22,12 +26,9 @@ import (
 	"orbit/internal/plugin"
 	"orbit/internal/plugins/bookmarks"
 	"orbit/internal/plugins/clipboard"
-	"orbit/internal/plugins/clock"
-	"orbit/internal/plugins/hitokoto"
 	"orbit/internal/plugins/monitor"
 	"orbit/internal/plugins/search"
 	"orbit/internal/plugins/transfer"
-	"orbit/internal/plugins/weather"
 )
 
 func newTestKernel(t *testing.T, wanMaxMB int64) (*kernel.Kernel, http.Handler) {
@@ -57,10 +58,7 @@ func newTestKernel(t *testing.T, wanMaxMB int64) (*kernel.Kernel, http.Handler) 
 	}
 	k := kernel.New(conn, cfg)
 	for _, p := range []plugin.Plugin{
-		clock.New(),
 		search.New(),
-		weather.New(),
-		hitokoto.New(),
 		bookmarks.New(),
 		monitor.New(),
 		clipboard.New(),
@@ -132,7 +130,7 @@ func TestKernelPluginsAndIsolation(t *testing.T) {
 		t.Fatal("expected api_token on setup")
 	}
 
-	// 3. Verify 8 builtin plugins registered
+	// 3. Verify 5 core builtin plugins registered
 	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, adminCookies, "", "")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("list plugins got %d: %s", rr.Code, rr.Body.String())
@@ -141,22 +139,8 @@ func TestKernelPluginsAndIsolation(t *testing.T) {
 		Plugins []plugin.PluginStateRecord `json:"plugins"`
 	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &pluginsRes)
-	if len(pluginsRes.Plugins) != 8 {
-		t.Fatalf("expected 8 builtin plugins, got %d", len(pluginsRes.Plugins))
-	}
-
-	// Verify Hitokoto builtin quote endpoint works (both public and plugin path)
-	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, nil, "", "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("hitokoto builtin got %d: %s", rr.Code, rr.Body.String())
-	}
-	var hkRes struct {
-		Text   string `json:"text"`
-		Source string `json:"source"`
-	}
-	_ = json.Unmarshal(rr.Body.Bytes(), &hkRes)
-	if hkRes.Text == "" || hkRes.Source != "builtin" {
-		t.Fatalf("unexpected hitokoto response: %+v", hkRes)
+	if len(pluginsRes.Plugins) != 5 {
+		t.Fatalf("expected 5 builtin core plugins, got %d", len(pluginsRes.Plugins))
 	}
 
 	// 4. Push clip via Bearer API token
@@ -656,7 +640,7 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 	}, nil, "", "")
 	memberCookies := rr.Result().Cookies()
 
-	// 1. Verify 5 core + 3 community(official) plugins (all installed by default)
+	// 1. Verify 5 core builtin plugins (all installed by default, no built-in community plugins)
 	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, adminCookies, "", "")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("list plugins got %d", rr.Code)
@@ -665,57 +649,51 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 		Plugins []plugin.PluginStateRecord `json:"plugins"`
 	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &pRes)
-	coreCount, communityOfficialCount := 0, 0
+	coreCount := 0
 	for _, rec := range pRes.Plugins {
 		if !rec.Installed {
 			t.Fatalf("expected plugin %s to be installed by default", rec.Manifest.ID)
 		}
-		switch rec.Manifest.Tier {
-		case "core":
-			coreCount++
-		case "community":
-			communityOfficialCount++
-		default:
-			t.Fatalf("unexpected plugin tier %q for %s", rec.Manifest.Tier, rec.Manifest.ID)
+		if rec.Manifest.Tier != "core" {
+			t.Fatalf("unexpected builtin plugin tier %q for %s", rec.Manifest.Tier, rec.Manifest.ID)
 		}
 		if rec.Manifest.Source != "official" {
 			t.Fatalf("expected official source for %s, got %q", rec.Manifest.ID, rec.Manifest.Source)
 		}
+		coreCount++
 	}
-	if coreCount != 5 || communityOfficialCount != 3 {
-		t.Fatalf("expected 5 core + 3 community(official) plugins, got core=%d community=%d", coreCount, communityOfficialCount)
+	if coreCount != 5 {
+		t.Fatalf("expected 5 core plugins, got %d", coreCount)
 	}
 
-	// 1b. Core plugins cannot be uninstalled; official plugins can be uninstalled & reinstalled
+	// 1b. Core plugins cannot be uninstalled; external community plugins support visibility/style policy & uninstall
 	rr = doJSONReq(t, h, http.MethodDelete, "/api/plugins/orbit.bookmarks", nil, adminCookies, "", "")
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 when uninstalling core plugin, got %d: %s", rr.Code, rr.Body.String())
 	}
-	rr = doJSONReq(t, h, http.MethodDelete, "/api/plugins/orbit.hitokoto", nil, adminCookies, "", "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected 200 when uninstalling official plugin, got %d: %s", rr.Code, rr.Body.String())
+
+	extZip, _ := makeTestPluginZip(t, "community.policy-demo", "Policy Demo", "1.0.0", "<!doctype html><body>policy</body>")
+	var mpPolicy bytes.Buffer
+	mwPolicy := multipart.NewWriter(&mpPolicy)
+	fwPolicy, _ := mwPolicy.CreateFormFile("file", "policy-demo.zip")
+	_, _ = fwPolicy.Write(extZip)
+	_ = mwPolicy.Close()
+	reqPolicyZip := httptest.NewRequest(http.MethodPost, "/api/plugins/external/install", &mpPolicy)
+	reqPolicyZip.RemoteAddr = "192.168.1.50:12345"
+	reqPolicyZip.Header.Set("Content-Type", mwPolicy.FormDataContentType())
+	for _, c := range adminCookies {
+		reqPolicyZip.AddCookie(c)
 	}
-	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, adminCookies, "", "")
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for uninstalled official plugin route, got %d", rr.Code)
-	}
-	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/orbit.hitokoto", map[string]any{"enabled": true}, adminCookies, "", "")
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 patching uninstalled official plugin, got %d", rr.Code)
-	}
-	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/orbit.hitokoto/install", nil, adminCookies, "", "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected 200 reinstalling official plugin, got %d: %s", rr.Code, rr.Body.String())
-	}
-	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, adminCookies, "", "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("expected 200 after reinstalling official plugin, got %d: %s", rr.Code, rr.Body.String())
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, reqPolicyZip)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("install community.policy-demo got %d: %s", rr.Code, rr.Body.String())
 	}
 
-	// 2. Visibility + Style overrides on hitokoto
+	// 2. Visibility + Style overrides on community plugin
 	managed := true
 	cardless := true
-	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/orbit.hitokoto", map[string]any{
+	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/community.policy-demo", map[string]any{
 		"visibility": map[string]any{
 			"minRole":   "admin",
 			"guestMode": "hidden",
@@ -729,14 +707,14 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 		t.Fatalf("patch plugin policy got %d: %s", rr.Code, rr.Body.String())
 	}
 
-	// Member should now be blocked from hitokoto plugin route, admin still allowed
-	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, memberCookies, "", "")
+	// Member should now be blocked from admin-only community plugin asset, admin still allowed
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.policy-demo/assets/widget.html", nil, memberCookies, "", "")
 	if rr.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for member on admin-only hitokoto, got %d", rr.Code)
+		t.Fatalf("expected 403 for member on admin-only community plugin, got %d", rr.Code)
 	}
-	rr = doJSONReq(t, h, http.MethodGet, "/api/hitokoto?mode=builtin", nil, adminCookies, "", "")
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.policy-demo/assets/widget.html", nil, adminCookies, "", "")
 	if rr.Code != http.StatusOK {
-		t.Fatalf("expected 200 for admin on admin-only hitokoto, got %d: %s", rr.Code, rr.Body.String())
+		t.Fatalf("expected 200 for admin on admin-only community plugin, got %d: %s", rr.Code, rr.Body.String())
 	}
 
 	// Verify persisted overrides returned in listPlugins
@@ -744,7 +722,7 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &pRes)
 	foundPolicy := false
 	for _, rec := range pRes.Plugins {
-		if rec.Manifest.ID == "orbit.hitokoto" {
+		if rec.Manifest.ID == "community.policy-demo" {
 			if rec.Visibility == nil || rec.Visibility.MinRole != "admin" {
 				t.Fatalf("visibility override not persisted: %+v", rec.Visibility)
 			}
@@ -755,7 +733,17 @@ func TestPluginProtocolTiersPolicyAndFileManager(t *testing.T) {
 		}
 	}
 	if !foundPolicy {
-		t.Fatal("orbit.hitokoto not found in plugin list")
+		t.Fatal("community.policy-demo not found in plugin list")
+	}
+
+	// Uninstall community plugin cleanly
+	rr = doJSONReq(t, h, http.MethodDelete, "/api/plugins/community.policy-demo", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 uninstalling community plugin, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.policy-demo/assets/widget.html", nil, adminCookies, "", "")
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after uninstalling community plugin, got %d", rr.Code)
 	}
 
 	// 3. Staged file management: permanent upload, rename, inline preview, batch delete
@@ -1259,5 +1247,519 @@ func TestCustomSiteBranding(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &stRes)
 	if stRes.SiteConfig.Logo != "" || stRes.SiteConfig.Name != "SafeSite" {
 		t.Fatalf("expected unsafe logo stripped, got %+v", stRes.SiteConfig)
+	}
+}
+
+func TestExternalProxyBodyTransformsAndZhihuifangdongZip(t *testing.T) {
+	_, h := newTestKernel(t, 10)
+
+	// Setup admin + child user
+	rr := doJSONReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup got %d: %s", rr.Code, rr.Body.String())
+	}
+	adminCookies := rr.Result().Cookies()
+
+	rr = doJSONReq(t, h, http.MethodPost, "/api/auth/users", map[string]any{
+		"username": "tenant",
+		"password": "password123",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create user got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "tenant",
+		"password": "password123",
+	}, nil, "", "")
+	userCookies := rr.Result().Cookies()
+
+	// 1. Mock upstream verifying form body with url+trim+md5 (including password ending in '/') and Bearer fallback chain
+	rawPass := "SecretPass/2026/"
+	wantMD5Bytes := md5.Sum([]byte(rawPass))
+	wantMD5 := hex.EncodeToString(wantMD5Bytes[:])
+	var lastAuth string
+	upstreamCalls := 0
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls++
+		switch r.URL.Path {
+		case "/login":
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+				http.Error(w, "bad content-type: "+r.Header.Get("Content-Type"), http.StatusBadRequest)
+				return
+			}
+			b, _ := io.ReadAll(r.Body)
+			wantBody := "username=13800138000&password=" + wantMD5 + "&edition=1"
+			if string(b) != wantBody {
+				http.Error(w, "unexpected body: "+string(b), http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"token":"jwt-from-login"}}`))
+		case "/house":
+			lastAuth = r.Header.Get("Authorization")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"records":[{"meterAddForms":[{"meterId":"m1","residualElectricity":88.5}]}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockUpstream.Close()
+
+	testManifest := plugin.Manifest{
+		ID:             "community.proxy-test",
+		Name:           "Proxy Transform Test",
+		Version:        "1.0.0",
+		Tier:           "community",
+		Source:         "external",
+		DefaultEnabled: true,
+		Access: plugin.AccessSpec{
+			MinRole:     "user",
+			Guest:       plugin.GuestSpec{Mode: "hidden"},
+			Permissions: []string{"kv", "http:proxy"},
+		},
+		External: &plugin.ExternalSpec{
+			Entry:      "widget.html",
+			RenderMode: "iframe",
+			ConfigFields: []plugin.ConfigField{
+				{Key: "phone", Label: "Phone", Type: "text"},
+				{Key: "password", Label: "Password", Type: "password", Secret: true},
+				{Key: "manual_token", Label: "Manual Token", Type: "password", Secret: true},
+			},
+			HTTPProxy: map[string]plugin.ProxyRule{
+				"login": {
+					Method: "POST",
+					URL:    mockUpstream.URL + "/login",
+					Headers: map[string]string{
+						"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+					},
+					Body: "username={{url:trim:phone}}&password={{md5:password}}&edition=1",
+				},
+				"house": {
+					Method: "GET",
+					URL:    mockUpstream.URL + "/house",
+					Headers: map[string]string{
+						"Authorization": "Bearer {{trim:auth_token|manual_token}}",
+					},
+				},
+			},
+		},
+	}
+
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/external/install", map[string]any{
+		"manifest": testManifest,
+		"files":    map[string]string{"widget.html": "<!doctype html><html><body>ok</body></html>"},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("install proxy-test got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Missing credentials must fail with 400 BEFORE touching upstream
+	rr = doJSONReq(t, h, http.MethodPost, "/api/p/community.proxy-test/proxy/login", nil, adminCookies, "", "")
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing body params, got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.proxy-test/proxy/house", nil, adminCookies, "", "")
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for missing header token, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if upstreamCalls != 0 {
+		t.Fatalf("expected 0 upstream calls when params missing, got %d", upstreamCalls)
+	}
+
+	// Configure phone (with spaces), password (ending with '/'), and manual_token fallback
+	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/community.proxy-test", map[string]any{
+		"config": map[string]string{
+			"phone":        " 13800138000 ",
+			"password":     rawPass,
+			"manual_token": "manual-jwt-001",
+		},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("patch config got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Login route computes MD5(rawPass) server-side with trailing '/' preserved
+	rr = doJSONReq(t, h, http.MethodPost, "/api/p/community.proxy-test/proxy/login", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "jwt-from-login") {
+		t.Fatalf("login proxy failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// House route falls back to manual_token before KV auth_token is stored
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.proxy-test/proxy/house", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || lastAuth != "Bearer manual-jwt-001" {
+		t.Fatalf("manual_token fallback failed: code=%d auth=%q body=%s", rr.Code, lastAuth, rr.Body.String())
+	}
+
+	// Once KV auth_token is set, {{trim:auth_token|manual_token}} prefers auth_token
+	rr = doJSONReq(t, h, http.MethodPut, "/api/p/community.proxy-test/kv/auth_token", map[string]any{
+		"value": "  jwt-from-login  ",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("kv put auth_token got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.proxy-test/proxy/house", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || lastAuth != "Bearer jwt-from-login" {
+		t.Fatalf("kv auth_token priority failed: code=%d auth=%q", rr.Code, lastAuth)
+	}
+
+	// 2. Verify installing a secret-bearing external plugin zip masks secret fields for non-admin users
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	zhfdManifestBytes, _ := json.Marshal(plugin.Manifest{
+		ID:             "community.zhihuifangdong",
+		Name:           "施王智慧房东",
+		Version:        "1.0.0",
+		Tier:           "community",
+		Source:         "external",
+		DefaultEnabled: true,
+		Access: plugin.AccessSpec{
+			MinRole:     "user",
+			Guest:       plugin.GuestSpec{Mode: "hidden"},
+			Permissions: []string{"kv", "http:proxy"},
+		},
+		External: &plugin.ExternalSpec{
+			Entry:      "widget.html",
+			RenderMode: "iframe",
+			ConfigFields: []plugin.ConfigField{
+				{Key: "phone", Label: "手机号", Type: "text"},
+				{Key: "password", Label: "密码", Type: "password", Secret: true},
+				{Key: "manual_token", Label: "Token", Type: "password", Secret: true},
+			},
+		},
+	})
+	zf1, _ := zw.Create("manifest.json")
+	_, _ = zf1.Write(zhfdManifestBytes)
+	zf2, _ := zw.Create("widget.html")
+	_, _ = zf2.Write([]byte("<!doctype html><html><script src='/api/sdk/orbit-plugin.js'></script><body>OrbitPluginSDK</body></html>"))
+	_ = zw.Close()
+	zipBytes := zipBuf.Bytes()
+
+	var mpBody bytes.Buffer
+	mw := multipart.NewWriter(&mpBody)
+	fw, _ := mw.CreateFormFile("file", "community.zhihuifangdong-1.0.0.zip")
+	_, _ = fw.Write(zipBytes)
+	_ = mw.Close()
+
+	reqZip := httptest.NewRequest(http.MethodPost, "/api/plugins/external/install", &mpBody)
+	reqZip.RemoteAddr = "192.168.1.50:12345"
+	reqZip.Header.Set("Content-Type", mw.FormDataContentType())
+	for _, c := range adminCookies {
+		reqZip.AddCookie(c)
+	}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, reqZip)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("install zhihuifangdong zip got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Verify asset serves and secret fields stay masked for non-admin users
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.zhihuifangdong/assets/widget.html", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "OrbitPluginSDK") {
+		t.Fatalf("serve zhihuifangdong widget.html failed: %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/community.zhihuifangdong", map[string]any{
+		"config": map[string]string{
+			"phone":        "13800138000",
+			"password":     "top-secret-pass",
+			"manual_token": "top-secret-token",
+		},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("save zhihuifangdong config got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, userCookies, "", "")
+	var listRes struct {
+		Plugins []plugin.PluginStateRecord `json:"plugins"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &listRes)
+	foundZhfd := false
+	for _, p := range listRes.Plugins {
+		if p.Manifest.ID == "community.zhihuifangdong" {
+			foundZhfd = true
+			if _, leaked := p.Config["password"]; leaked {
+				t.Fatal("zhihuifangdong password leaked to non-admin")
+			}
+			if _, leaked := p.Config["manual_token"]; leaked {
+				t.Fatal("zhihuifangdong manual_token leaked to non-admin")
+			}
+			if p.Config["phone"] != "13800138000" {
+				t.Fatalf("expected non-secret phone visible, got %v", p.Config["phone"])
+			}
+		}
+	}
+	if !foundZhfd {
+		t.Fatal("community.zhihuifangdong not found in plugins list")
+	}
+}
+
+func makeTestPluginZip(t *testing.T, id, name, version, html string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	manifestBytes, _ := json.Marshal(plugin.Manifest{
+		ID:             id,
+		Name:           name,
+		Version:        version,
+		Description:    "Marketplace test plugin",
+		Icon:           "zap",
+		Tier:           "community",
+		Source:         "external",
+		DefaultEnabled: true,
+		Access: plugin.AccessSpec{
+			MinRole:     "user",
+			Guest:       plugin.GuestSpec{Mode: "hidden"},
+			Permissions: []string{"kv"},
+		},
+		External: &plugin.ExternalSpec{
+			Entry:      "widget.html",
+			RenderMode: "iframe",
+			ConfigFields: []plugin.ConfigField{
+				{Key: "note", Label: "Note", Type: "text"},
+			},
+		},
+	})
+	fw1, _ := zw.Create("manifest.json")
+	_, _ = fw1.Write(manifestBytes)
+	fw2, _ := zw.Create("widget.html")
+	_, _ = fw2.Write([]byte(html))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := buf.Bytes()
+	sum := sha256.Sum256(b)
+	return b, hex.EncodeToString(sum[:])
+}
+
+func TestPluginMarketplaceSourcesCatalogAndSHA256Install(t *testing.T) {
+	_, h := newTestKernel(t, 10)
+
+	// Setup admin & normal user
+	rr := doJSONReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup got %d: %s", rr.Code, rr.Body.String())
+	}
+	adminCookies := rr.Result().Cookies()
+
+	rr = doJSONReq(t, h, http.MethodPost, "/api/auth/users", map[string]any{
+		"username": "member",
+		"password": "password123",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create user got %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodPost, "/api/auth/login", map[string]string{
+		"username": "member",
+		"password": "password123",
+	}, nil, "", "")
+	userCookies := rr.Result().Cookies()
+
+	// 1. Default sources includes MIKU-N/Orbit-Plugins
+	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins/market/sources", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "MIKU-N/Orbit-Plugins") {
+		t.Fatalf("default market sources failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Non-admin cannot modify sources or install from market
+	rr = doJSONReq(t, h, http.MethodPut, "/api/plugins/market/sources", map[string]any{"sources": []any{}}, userCookies, "", "")
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin saving sources, got %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+		"sourceId": "official-community",
+		"pluginId": "community.demo",
+	}, userCookies, "", "")
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin installing from market, got %d", rr.Code)
+	}
+
+	// 2. Mock marketplace HTTP server with v1.0.0, v1.1.0, bad-hash, and mismatched-id entries
+	zipV1, hashV1 := makeTestPluginZip(t, "community.demo", "Demo Plugin", "1.0.0", "<!doctype html><body>v1.0.0</body>")
+	zipV2, hashV2 := makeTestPluginZip(t, "community.demo", "Demo Plugin", "1.1.0", "<!doctype html><body>v1.1.0</body>")
+	zipWrongID, hashWrongID := makeTestPluginZip(t, "community.impostor", "Impostor", "1.0.0", "<!doctype html><body>evil</body>")
+
+	currentVer := "1.0.0"
+	currentZip := zipV1
+	currentHash := hashV1
+
+	mockMarket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/registry.json":
+			reg := kernel.MarketRegistry{
+				SchemaVersion: 1,
+				Name:          "Mock Market",
+				Repo:          "mock/market",
+				UpdatedAt:     "2026-12-02T00:00:00Z",
+				Plugins: []kernel.MarketPluginEntry{
+					{
+						ID:              "community.demo",
+						Name:            "Demo Plugin",
+						Version:         currentVer,
+						MinOrbitVersion: "0.2.0",
+						DownloadPath:    "dist/demo.zip",
+						SHA256:          currentHash,
+						SizeBytes:       int64(len(currentZip)),
+					},
+					{
+						ID:           "community.tampered",
+						Name:         "Tampered Plugin",
+						Version:      "1.0.0",
+						DownloadPath: "dist/demo.zip",
+						SHA256:       strings.Repeat("0", 64),
+					},
+					{
+						ID:           "community.claimed",
+						Name:         "Mismatched ID",
+						Version:      "1.0.0",
+						DownloadPath: "dist/wrongid.zip",
+						SHA256:       hashWrongID,
+					},
+				},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(reg)
+		case "/dist/demo.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(currentZip)
+		case "/dist/wrongid.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(zipWrongID)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockMarket.Close()
+
+	// Save mock source (disabling builtin so test stays 100% offline)
+	rr = doJSONReq(t, h, http.MethodPut, "/api/plugins/market/sources", map[string]any{
+		"sources": []kernel.MarketSource{
+			{
+				ID:      "mock-local",
+				Name:    "Local Mock Market",
+				Repo:    mockMarket.URL + "/registry.json",
+				Mirror:  "direct",
+				Enabled: true,
+			},
+		},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("save mock market source got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// 3. Catalog reports uninstalled v1.0.0 compatible plugin
+	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins/market/catalog", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("get catalog got %d: %s", rr.Code, rr.Body.String())
+	}
+	var catRes struct {
+		Plugins []kernel.MarketCatalogItem `json:"plugins"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &catRes)
+	if len(catRes.Plugins) != 3 {
+		t.Fatalf("expected 3 catalog items, got %d", len(catRes.Plugins))
+	}
+
+	// 4. Tampered SHA-256 must be rejected
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+		"sourceId": "mock-local",
+		"pluginId": "community.tampered",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusBadGateway || !strings.Contains(rr.Body.String(), "SHA-256") {
+		t.Fatalf("expected SHA-256 rejection, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// 5. Mismatched manifest.id must be rejected
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+		"sourceId": "mock-local",
+		"pluginId": "community.claimed",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "manifest.id") {
+		t.Fatalf("expected manifest.id mismatch rejection, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// 6. Install valid v1.0.0, configure it, and store KV
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+		"sourceId": "mock-local",
+		"pluginId": "community.demo",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("market install v1.0.0 got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.demo/assets/widget.html", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "v1.0.0") {
+		t.Fatalf("expected v1.0.0 widget.html, got %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodPatch, "/api/plugins/community.demo", map[string]any{
+		"config": map[string]string{"note": "keep-me-across-upgrade"},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("save config got %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodPut, "/api/p/community.demo/kv/saved", map[string]any{
+		"value": "kv-persisted",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("save kv got %d", rr.Code)
+	}
+
+	// 7. Bump upstream to v1.1.0, refresh catalog -> hasUpdate=true -> upgrade preserves config & KV
+	currentVer = "1.1.0"
+	currentZip = zipV2
+	currentHash = hashV2
+
+	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins/market/catalog?refresh=1", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("refresh catalog got %d: %s", rr.Code, rr.Body.String())
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &catRes)
+	foundUpdate := false
+	for _, it := range catRes.Plugins {
+		if it.ID == "community.demo" {
+			if !it.Installed || it.InstalledVersion != "1.0.0" || !it.HasUpdate || !it.Compatible {
+				t.Fatalf("unexpected upgrade catalog state: %+v", it)
+			}
+			foundUpdate = true
+		}
+	}
+	if !foundUpdate {
+		t.Fatal("community.demo not found in refreshed catalog")
+	}
+
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+		"sourceId": "mock-local",
+		"pluginId": "community.demo",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("market upgrade v1.1.0 got %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.demo/assets/widget.html", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "v1.1.0") {
+		t.Fatalf("expected upgraded v1.1.0 widget.html, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Verify config & KV preserved after upgrade
+	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, adminCookies, "", "")
+	var pList struct {
+		Plugins []plugin.PluginStateRecord `json:"plugins"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &pList)
+	for _, p := range pList.Plugins {
+		if p.Manifest.ID == "community.demo" && p.Config["note"] != "keep-me-across-upgrade" {
+			t.Fatalf("expected config preserved across upgrade, got %+v", p.Config)
+		}
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.demo/kv/saved", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "kv-persisted") {
+		t.Fatalf("expected KV preserved across upgrade, got %d %s", rr.Code, rr.Body.String())
 	}
 }

@@ -85,10 +85,6 @@ const STATIC_SEARCH_ITEMS: SearchableSettingItem[] = [
   { id: 's-bm-view', tab: 'bookmarks', sectionId: 'sec-bm-view', title: '书签样式与分组', desc: '卡片/图标视图与分组管理', keywords: '书签 分组 卡片 图标 视图' },
   { id: 's-bm-list', tab: 'bookmarks', sectionId: 'sec-bm-list', title: '书签列表', desc: '新增、编辑、移动与批量删除', keywords: '书签 列表 编辑 删除 批量' },
   { id: 's-bm-import', tab: 'bookmarks', sectionId: 'sec-bm-import', title: '导入书签', desc: '浏览器 HTML 与 Sun-Panel JSON', keywords: '导入 浏览器 html sun-panel json' },
-  { id: 's-weather-loc', tab: 'weather', sectionId: 'sec-weather-loc', title: '天气地区', desc: '搜索城市/区县、直接定位与经纬度', keywords: '天气 地区 区县 城市 经纬度 定位 彩云 中国天气' },
-  { id: 's-weather-fld', tab: 'weather', sectionId: 'sec-weather-fld', title: '天气样式与字段', desc: '经典预报、文案时钟与指标', keywords: '温度 体感 湿度 风速 样式 文案' },
-  { id: 's-hitokoto-src', tab: 'hitokoto', sectionId: 'sec-hitokoto-src', title: '一言来源', desc: 'API 与内置文案库', keywords: '一言 hitokoto api 分类' },
-  { id: 's-hitokoto-play', tab: 'hitokoto', sectionId: 'sec-hitokoto-play', title: '一言轮播', desc: '轮播间隔、对齐与自定义文案', keywords: '一言 轮播 自定义 文案' },
   { id: 's-mon-live', tab: 'monitor', sectionId: 'sec-mon-live', title: '宿主机实时遥测', desc: 'CPU、负载、内存、速率、节点地址与磁盘挂载点', keywords: '宿主机 遥测 详情 状态 流量 磁盘' },
   { id: 's-mon-hdr', tab: 'monitor', sectionId: 'sec-mon-hdr', title: '节点监控卡片', desc: '标题、挂载点、网速与折线图', keywords: '监控 磁盘 挂载点 网速 ip' },
   { id: 's-mon-met', tab: 'monitor', sectionId: 'sec-mon-met', title: '监控指标', desc: '指标勾选、排序与刷新间隔', keywords: 'cpu 内存 swap 负载 温度 指标' },
@@ -96,7 +92,8 @@ const STATIC_SEARCH_ITEMS: SearchableSettingItem[] = [
   { id: 's-layout-vis', tab: 'layout', sectionId: 'sec-layout-vis', title: '组件显示与无卡片模式', desc: '显示开关、无卡片样式与自由排版', keywords: '布局 拖拽 无卡片 透明 时钟 秒数 重置' },
   { id: 's-footer', tab: 'layout', sectionId: 'sec-footer', title: '页脚设置', desc: '页脚文案与带图标的多列链接', keywords: '页脚 底部 footer 链接 图标 胶囊' },
   { id: 's-plugins-builtin', tab: 'plugins', sectionId: 'sec-plugins-builtin', title: 'Core 核心插件', desc: '导航、搜索、监控、剪贴板、快传（不可卸载）', keywords: 'core 核心 组件 插件 权限 样式 启用 禁用' },
-  { id: 's-plugins-ext', tab: 'plugins', sectionId: 'sec-plugins-external', title: 'Community 社区插件', desc: '官方（Official）与外部 .zip / JSON 扩展安装与卸载', keywords: 'community official 社区 官方 外部 插件 扩展 zip manifest proxy kv 时钟 天气 一言 卸载 重装' },
+  { id: 's-plugins-ext', tab: 'plugins', sectionId: 'sec-plugins-external', title: 'Community 社区插件', desc: '通过插件市场或 .zip / JSON 安装的社区扩展管理与卸载', keywords: 'community 社区 外部 插件 扩展 zip manifest proxy kv 时钟 天气 一言 卸载' },
+  { id: 's-plugins-market', tab: 'plugins', sectionId: 'sec-plugins-market', title: '插件市场（GitHub 仓库源）', desc: '在线浏览、SHA-256 校验安装与更新社区插件，支持自定义 GitHub 仓库源', keywords: 'market marketplace 插件市场 商店 github 仓库 源 registry 镜像 加速 更新 安装 智慧房东' },
   { id: 's-avatar', tab: 'account', sectionId: 'sec-account-self', title: '头像与密码', desc: '上传裁剪头像与修改密码', keywords: '头像 avatar 密码 安全' },
   { id: 's-token', tab: 'account', sectionId: 'sec-account-token', title: 'API Token', desc: '查看、复制与重置接口令牌', keywords: 'token api 令牌' },
   { id: 's-guest', tab: 'account', sectionId: 'sec-account-guest', title: '游客模式', desc: '允许未登录游客访问公开组件', keywords: '游客 访客 guest' },
@@ -281,7 +278,6 @@ export function SettingsModal() {
   const resourceCdn: ResourceCdnConfig = settings.resourceCdn || DEFAULT_RESOURCE_CDN;
   const activeCdnBase = resolveCdnBase(resourceCdn);
   const localWps = settings.localWallpapers || [];
-  const clockEnabled = host.isPluginEnabled('orbit.clock');
   const activeThemeMode: ThemeMode = settings.themeMode || settings.glassTheme || 'dark';
 
   const inputStyle: React.CSSProperties = {
@@ -1654,21 +1650,6 @@ export function SettingsModal() {
                       );
                     })}
                   </div>
-
-                  {clockEnabled && (
-                    <label
-                      className="px-3 py-2.5 rounded-xl flex items-center justify-between cursor-pointer"
-                      style={{ background: 'var(--pill-bg)' }}
-                    >
-                      <span>时钟显示秒数</span>
-                      <input
-                        type="checkbox"
-                        checked={settings.showSeconds}
-                        onChange={(e) => onUpdateSettings({ showSeconds: e.target.checked })}
-                        className="w-4 h-4 accent-indigo-500"
-                      />
-                    </label>
-                  )}
                 </section>
 
                 <section

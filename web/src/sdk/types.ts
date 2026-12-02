@@ -20,6 +20,11 @@ import type {
   LayoutBox,
   LayoutItemId,
   ManagedAsset,
+  MarketCatalogItem,
+  MarketCatalogResponse,
+  MarketMirrorMode,
+  MarketSource,
+  MarketSourceStatus,
   NetworkZone,
   PeerInfo,
   PluginManifest,
@@ -41,7 +46,6 @@ import type {
   ThemeMode,
   User,
   UserSettings,
-  WeatherPayload,
   WidgetContrib,
 } from '../types';
 
@@ -64,6 +68,11 @@ export type {
   LayoutBox,
   LayoutItemId,
   ManagedAsset,
+  MarketCatalogItem,
+  MarketCatalogResponse,
+  MarketMirrorMode,
+  MarketSource,
+  MarketSourceStatus,
   NetworkZone,
   PeerInfo,
   PluginManifest,
@@ -86,7 +95,6 @@ export type {
   TransferProgress,
   User,
   UserSettings,
-  WeatherPayload,
   WidgetContrib,
 };
 
@@ -277,12 +285,6 @@ export interface HostAPI {
   onNextLocalWallpaper: () => void;
   onUploadWallpaper: (file: File) => void;
   onDeleteLocalWallpaper: (url: string) => void;
-
-  weather: WeatherPayload | null;
-  refreshWeather: (
-    override?: Partial<UserSettings['weatherConfig']>,
-    refresh?: boolean,
-  ) => Promise<void>;
 
   metrics: SystemMetrics | null;
   refreshMetrics: () => Promise<void>;

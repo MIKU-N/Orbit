@@ -24,8 +24,8 @@
 ## 3. 插件架构与分级
 
 插件分为两类，本质统一的扩展机制如下：
-- **Core（`tier: "core"`）**：核心能力（导航、搜索、监控、剪贴板、快传），支持启停与策略配置，**不可卸载**。
-- **Community（`tier: "community"`）**：全部非核心扩展，**均支持卸载**（`DELETE /api/plugins/{id}`）。其中官方维护插件（时钟、天气、一言）通过 `source: "official"` 展示 **`Official`** 标识，卸载后可一键重装（`POST /api/plugins/{id}/install`）；第三方插件支持 `.zip` / JSON 热安装（`iframe` / `ESM`）。
+- **Core（`tier: "core"`）**：5 个内置核心能力（导航、搜索、监控、剪贴板、快传），支持启停与策略配置，**不可卸载**。
+- **Community（`tier: "community"`）**：全部非核心扩展（如数字时钟、实时天气、每日一言、施王智慧房东等），独立托管于社区插件市场仓库 [`MIKU-N/Orbit-Plugins`](https://github.com/MIKU-N/Orbit-Plugins)，支持在 **设置 → 组件中心 → 插件市场** 一键安装、SHA-256 校验、无损升级与卸载，同时也支持 `.zip` / JSON 本地热安装（`iframe` / `ESM`）。
 
 ```mermaid
 flowchart TB
@@ -145,7 +145,8 @@ make build                        # 编译静态二进制 bin/orbit
     ```
     宿主 `ExternalWidgetHost` 自动接管外层卡片的 3D 微倾与圆形追光（跨 `iframe` 边界无缝同步，并实时跟随「全局动画效果」与「3D 追光动效」开关）；若插件内部包含子卡片，直接添加 `.orbit-motion-card` 类或调用 `OrbitPluginSDK.bindCard(el)` 即可复用与宿主完全一致的追光动效。`window.OrbitPluginSDK` 同时提供 `ready()`、`onTheme(cb)`、`proxy(route, opts)`、`kv.get/set/delete`、`toast(msg, warn)`、`observeHeight(el)`。
   - **原生 `ESM`（`widget.mjs`）**：导出 `mount(el, ctx)`，可选返回清理函数或导出 `unmount(el)`；`ctx` 提供 `theme`、`cardless`、`animations`、`spotlight`、`vars`、`onThemeChange`、`motion.bindCard(el)`（为内部子卡片绑定与宿主统一的追光动效）、`zone`、`config`、`toast`、`proxy`、`kv`。
-  - **底层 `iframe` 桥接协议（`postMessage`）**：`orbit:ready`（获取 `orbit:theme` 变量与动效开关）、`orbit:pointer`（`{ action: 'move' | 'leave', x?, y? }`，由 `orbit-plugin.js` 自动上报）、`orbit:resize`（`{ height }`）、`orbit:toast`（`{ msg, warn? }`）、`orbit:proxy`（`{ reqId, route, method?, query?, body? }`）、`orbit:kv:get|set|delete`。
+  - **声明式代理 `httpProxy` 模板能力**：`url`、`headers`、`body` 均支持从插件配置、用户 KV 与请求 query 参数按 `{{key}}` 注入，支持回退链 `{{a|b}}` 与服务端变换（`{{trim:key}}`、`{{url:key}}`、`{{md5:key}}`、`{{MD5:key}}`、`{{sha256:key}}`、`{{base64:key}}`，支持链式如 `{{url:trim:phone}}`）。`secret: true` 字段仅在服务端展开，永不下发至 `iframe` 或非管理员客户端。
+  - **底层 `iframe` 桥接协议（`postMessage`）**：`orbit:ready`（获取 `orbit:theme` 变量、非敏感 `config` 与动效开关）、`orbit:pointer`（`{ action: 'move' | 'leave', x?, y? }`，由 `orbit-plugin.js` 自动上报）、`orbit:resize`（`{ height }`）、`orbit:toast`（`{ msg, warn? }`）、`orbit:proxy`（`{ reqId, route, method?, query?, body? }`）、`orbit:kv:get|set|delete`。
 
 > 可在 **设置 → 组件中心** 安装「示例组件」查看完整参考源码。
 

@@ -68,13 +68,14 @@ func (k *Kernel) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	plugin.WriteJSON(w, http.StatusOK, map[string]any{
-		"version":       config.Version,
-		"initialized":   n > 0,
-		"authenticated": user != nil,
-		"user":          user,
-		"detected_zone": zone,
-		"client_ip":     clientIP,
-		"site_config":   k.SiteBranding(),
+		"version":            config.Version,
+		"initialized":        n > 0,
+		"authenticated":      user != nil,
+		"onboarding_pending": k.isOnboardingPending(r.Context()),
+		"user":               user,
+		"detected_zone":      zone,
+		"client_ip":          clientIP,
+		"site_config":        k.SiteBranding(),
 		"limits": map[string]int64{
 			"lan_mb": k.cfg.LANMaxMB,
 			"ts_mb":  k.cfg.TSMaxMB,
@@ -132,6 +133,7 @@ func (k *Kernel) handleSetup(w http.ResponseWriter, r *http.Request) {
 		plugin.WriteErr(w, http.StatusInternalServerError, "failed to seed starter data")
 		return
 	}
+	_ = k.setOnboardingPending(r.Context(), true)
 
 	jwtTok, err := auth.SignJWT(auth.Claims{
 		UserID:   uid,
@@ -687,32 +689,14 @@ func (k *Kernel) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 		"bingAuto",
 		"enableTilt",
 		"enableAnimations",
-		"showSeconds",
 		"searchIconOnly",
 		"activeEngineId",
 		"defaultEngineId",
-		"weatherConfig",
-		"weatherCity",
-		"weatherLabel",
-		"hitokotoConfig",
 		"footer",
 		"cardlessItems",
 	}
 	for _, key := range safeKeys {
 		if val, ok := src[key]; ok {
-			if key == "weatherConfig" {
-				if wc, ok := val.(map[string]any); ok {
-					clean := make(map[string]any, len(wc))
-					for wk, wv := range wc {
-						if wk == "caiyunToken" {
-							continue
-						}
-						clean[wk] = wv
-					}
-					out[key] = clean
-					continue
-				}
-			}
 			out[key] = val
 		}
 	}

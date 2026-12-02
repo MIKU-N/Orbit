@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { api } from '../api/client';
+import { APIError, api } from '../api/client';
 import { useOrbitHost } from '../sdk/host';
 import {
   WidgetSurface,
@@ -72,7 +72,7 @@ export function ExternalWidgetHost({
 }: ExternalWidgetHostProps) {
   const host = useOrbitHost();
   const [reloadKey, setReloadKey] = useState(0);
-  const [frameHeight, setFrameHeight] = useState(compact ? 320 : 180);
+  const [frameHeight, setFrameHeight] = useState(compact ? 320 : 96);
   const [esmError, setEsmError] = useState<string | null>(null);
   const surfaceRef = useRef<MotionCardHandle>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -209,6 +209,37 @@ export function ExternalWidgetHost({
     return () => document.removeEventListener('mousemove', onHostMove);
   }, [compact, renderMode]);
 
+  const safeConfig = useMemo(() => {
+    const out: Record<string, unknown> = {};
+    const fields = manifest.external?.configFields || [];
+    const secretKeys = new Set<string>();
+    const boolKeys = new Set<string>();
+    const parseBool = (v: unknown) => {
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'string') {
+        const low = v.trim().toLowerCase();
+        return low === 'true' || low === '1';
+      }
+      return Boolean(v);
+    };
+    for (const f of fields) {
+      if (f.secret || f.type === 'password') {
+        secretKeys.add(f.key);
+      } else {
+        if (f.type === 'boolean') boolKeys.add(f.key);
+        if (f.defaultValue !== undefined) {
+          out[f.key] = f.type === 'boolean' ? parseBool(f.defaultValue) : f.defaultValue;
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(record.config || {})) {
+      if (!secretKeys.has(k)) {
+        out[k] = boolKeys.has(k) ? parseBool(v) : v;
+      }
+    }
+    return out;
+  }, [manifest.external?.configFields, record.config]);
+
   const pushTheme = useCallback(() => {
     const vars = styleManaged ? readShellCssVars() : {};
     const iframe = iframeRef.current;
@@ -250,6 +281,7 @@ export function ExternalWidgetHost({
           cdnBase: host.cdnBase,
           zone: host.zone,
           isGuest: host.isGuest,
+          config: safeConfig,
         },
         window.location.origin,
       );
@@ -278,6 +310,7 @@ export function ExternalWidgetHost({
     host.cdnBase,
     host.isGuest,
     host.zone,
+    safeConfig,
     spotlightEnabled,
     styleManaged,
     theme,
@@ -316,9 +349,9 @@ export function ExternalWidgetHost({
         y?: number;
       };
       if (!payload || typeof payload.type !== 'string') return;
-      const reply = (ok: boolean, data?: unknown, error?: string) => {
+      const reply = (ok: boolean, data?: unknown, error?: string, status?: number) => {
         iframeRef.current?.contentWindow?.postMessage(
-          { type: `${payload.type}:res`, reqId: payload.reqId, ok, data, error },
+          { type: `${payload.type}:res`, reqId: payload.reqId, ok, data, error, status },
           window.location.origin,
         );
       };
@@ -341,7 +374,7 @@ export function ExternalWidgetHost({
           }
           case 'orbit:resize': {
             if (typeof payload.height === 'number' && Number.isFinite(payload.height)) {
-              setFrameHeight(Math.max(60, Math.min(620, Math.round(payload.height))));
+              setFrameHeight(Math.max(40, Math.min(620, Math.round(payload.height))));
             }
             break;
           }
@@ -383,7 +416,11 @@ export function ExternalWidgetHost({
           }
         }
       } catch (err) {
-        reply(false, undefined, (err as Error).message || 'plugin bridge error');
+        if (err instanceof APIError) {
+          reply(false, err.data, err.message || 'plugin bridge error', err.status);
+        } else {
+          reply(false, undefined, (err as Error).message || 'plugin bridge error');
+        }
       }
     };
     window.addEventListener('message', onMessage);
@@ -510,7 +547,9 @@ export function ExternalWidgetHost({
           ? 'space-y-2'
           : cardless
             ? 'p-1 h-full flex flex-col'
-            : 'p-4 space-y-2.5 h-full flex flex-col'
+            : hideHeader
+              ? 'p-3.5 h-full flex flex-col'
+              : 'p-4 space-y-2.5 h-full flex flex-col'
       }
     >
       {!hideHeader && (

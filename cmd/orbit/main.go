@@ -16,12 +16,9 @@ import (
 	"orbit/internal/plugin"
 	"orbit/internal/plugins/bookmarks"
 	"orbit/internal/plugins/clipboard"
-	"orbit/internal/plugins/clock"
-	"orbit/internal/plugins/hitokoto"
 	"orbit/internal/plugins/monitor"
 	"orbit/internal/plugins/search"
 	"orbit/internal/plugins/transfer"
-	"orbit/internal/plugins/weather"
 )
 
 // tunedTCPListener optimizes TCP socket buffers & TCP_NODELAY for high-bandwidth LAN transfers.
@@ -60,10 +57,7 @@ func main() {
 	}
 
 	builtins := []plugin.Plugin{
-		clock.New(),
 		search.New(),
-		weather.New(),
-		hitokoto.New(),
 		bookmarks.New(),
 		monitor.New(),
 		clipboard.New(),

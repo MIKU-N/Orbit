@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Download,
@@ -9,6 +9,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Store,
   Trash2,
   Upload,
   X,
@@ -16,7 +17,9 @@ import {
 import { api } from '../api/client';
 import { useOrbitHost } from '../sdk/host';
 import { CenteredModal, OrbitSelect, getPluginIcon } from '../sdk/primitives';
+import { PluginMarketplaceView } from './PluginMarketplaceView';
 import type {
+  MarketCatalogResponse,
   PluginManifest,
   PluginStateRecord,
   PluginStyleOverride,
@@ -820,6 +823,12 @@ function roleLabel(role: 'public' | 'user' | 'admin'): string {
 export function PluginCenterPanel({ highlightSection }: { highlightSection?: string | null }) {
   const host = useOrbitHost();
   const zipInputRef = useRef<HTMLInputElement>(null);
+  const [activeTab, setActiveTab] = useState<'installed' | 'market'>(
+    highlightSection === 'sec-plugins-market' ? 'market' : 'installed',
+  );
+  const [marketCatalog, setMarketCatalog] = useState<MarketCatalogResponse | null>(null);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketError, setMarketError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
   const [installingZip, setInstallingZip] = useState(false);
@@ -858,6 +867,38 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
   useEffect(() => {
     if (editingCfgRec) setCachedCfgRec(editingCfgRec);
   }, [editingCfgRec]);
+
+  useEffect(() => {
+    if (highlightSection === 'sec-plugins-market') {
+      setActiveTab('market');
+    } else if (
+      highlightSection === 'sec-plugins-builtin' ||
+      highlightSection === 'sec-plugins-external'
+    ) {
+      setActiveTab('installed');
+    }
+  }, [highlightSection]);
+
+  const fetchMarketCatalog = useCallback(async (force = false) => {
+    setMarketLoading(true);
+    setMarketError(null);
+    try {
+      const res = await api.getMarketCatalog(force);
+      setMarketCatalog(res);
+    } catch (e) {
+      setMarketError((e as Error).message || '拉取插件市场失败');
+    } finally {
+      setMarketLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'market' && !marketCatalog && !marketLoading) {
+      void fetchMarketCatalog(false);
+    }
+  }, [activeTab, fetchMarketCatalog, marketCatalog, marketLoading]);
+
+  const marketUpdateCount = (marketCatalog?.plugins || []).filter((p) => p.hasUpdate).length;
 
   const handleToggle = async (rec: PluginStateRecord) => {
     if (!host.isAdmin) {
@@ -909,12 +950,23 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
     }
   };
 
+  const parseBoolField = (v: unknown): boolean => {
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'string') {
+      const low = v.trim().toLowerCase();
+      return low === 'true' || low === '1';
+    }
+    return Boolean(v);
+  };
+
   const handleOpenConfig = (rec: PluginStateRecord) => {
     setEditingPolicyId(null);
     const base: Record<string, unknown> = { ...(rec.config || {}) };
     for (const f of rec.manifest.external?.configFields || []) {
       if (base[f.key] === undefined && f.defaultValue !== undefined) {
-        base[f.key] = f.defaultValue;
+        base[f.key] = f.type === 'boolean' ? parseBoolField(f.defaultValue) : f.defaultValue;
+      } else if (f.type === 'boolean' && base[f.key] !== undefined) {
+        base[f.key] = parseBoolField(base[f.key]);
       }
     }
     setCfgDraft(base);
@@ -1172,6 +1224,86 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
 
   return (
     <div className="space-y-4">
+      <div
+        className="flex items-center justify-between gap-2 pb-3 border-b flex-wrap"
+        style={{ borderColor: 'var(--glass-border)' }}
+      >
+        <div
+          className="inline-flex items-center p-0.5 rounded-xl gap-0.5"
+          style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('installed')}
+            className="h-7 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
+            style={
+              activeTab === 'installed'
+                ? { background: 'var(--brand-solid)', color: '#fff' }
+                : { color: 'var(--ink-muted)' }
+            }
+          >
+            <Plug className="w-3.5 h-3.5" />
+            <span>已安装 ({corePlugins.length + communityPlugins.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('market')}
+            className="h-7 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
+            style={
+              activeTab === 'market'
+                ? { background: 'var(--brand-solid)', color: '#fff' }
+                : { color: 'var(--ink-muted)' }
+            }
+          >
+            <Store className="w-3.5 h-3.5" />
+            <span>插件市场</span>
+            {marketUpdateCount > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none"
+                style={{
+                  background: activeTab === 'market' ? 'rgba(255,255,255,0.22)' : 'rgba(99,102,241,0.2)',
+                  color: activeTab === 'market' ? '#fff' : 'var(--brand)',
+                }}
+              >
+                {marketUpdateCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <span className="text-[11px]" style={{ color: 'var(--ink-subtle)' }}>
+          {activeTab === 'market' ? 'GitHub 仓库源 · SHA-256 校验安装' : '支持 .zip 热安装与权限隔离'}
+        </span>
+      </div>
+
+      {activeTab === 'market' ? (
+        <section
+          data-section="sec-plugins-market"
+          style={
+            highlightSection === 'sec-plugins-market'
+              ? { outline: '1.5px solid var(--brand)', outlineOffset: 6, borderRadius: 12 }
+              : undefined
+          }
+        >
+          <PluginMarketplaceView
+            catalog={marketCatalog}
+            loading={marketLoading}
+            error={marketError}
+            onRefresh={fetchMarketCatalog}
+            onInstalled={async () => {
+              await host.refreshPlugins();
+              await fetchMarketCatalog(false);
+            }}
+            onOpenInstalledConfig={(pluginId) => {
+              const found = host.plugins.find((p) => p.manifest.id === pluginId);
+              if (found) {
+                handleOpenConfig(found);
+              }
+            }}
+          />
+        </section>
+      ) : (
+      <>
       <section
         data-section="sec-plugins-builtin"
         className="space-y-3"
@@ -1271,10 +1403,19 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
           <div className="space-y-2">{communityPlugins.map(renderCard)}</div>
         ) : (
           <div
-            className="p-3 rounded-xl text-center text-xs"
+            className="p-4 rounded-xl text-center text-xs space-y-2.5"
             style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
           >
-            暂无已安装的社区插件，可上传 .zip 或安装示例体验
+            <div>暂无已安装的社区插件，可前往插件市场一键安装时钟、天气、一言、施王智慧房东等扩展</div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('market')}
+              className="h-7 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 text-white font-medium cursor-pointer"
+              style={{ background: 'var(--brand-solid)' }}
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>前往插件市场浏览</span>
+            </button>
           </div>
         )}
 
@@ -1348,6 +1489,8 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
           </div>
         )}
       </section>
+      </>
+      )}
 
       <CenteredModal
         open={Boolean(host.isAdmin && editingPolicyRec && policyDraft)}
@@ -1537,7 +1680,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
         open={Boolean(host.isAdmin && editingCfgRec && (editingCfgRec.manifest.external?.configFields?.length || 0) > 0)}
         onClose={closeCfgModal}
         zIndexClass="z-[60]"
-        panelClassName="w-full max-w-md p-5 space-y-4 text-xs"
+        panelClassName="w-full max-w-md max-h-[84vh] overflow-y-auto p-5 space-y-4 text-xs"
       >
         {activeCfgRec && (() => {
           const m = activeCfgRec.manifest;
@@ -1580,7 +1723,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
                         <span>{f.label}</span>
                         <input
                           type="checkbox"
-                          checked={Boolean(cfgDraft[f.key])}
+                          checked={parseBoolField(cfgDraft[f.key])}
                           onChange={(e) =>
                             setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.checked }))
                           }

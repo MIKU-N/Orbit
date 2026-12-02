@@ -9,6 +9,7 @@ import { FooterBar } from './core/FooterBar';
 import { MobileCapsule } from './core/MobileCapsule';
 import { NotificationStack, type OrbitNotification } from './core/NotificationStack';
 import { SettingsModal } from './core/SettingsModal';
+import { SetupWizard } from './core/SetupWizard';
 import { SlideDrawerHost } from './core/SlideDrawerHost';
 import { TopBar } from './core/TopBar';
 import { ZoneStatusPopover } from './core/ZoneStatusPopover';
@@ -51,7 +52,6 @@ import type {
   SiteConfig,
   SystemMetrics,
   UserSettings,
-  WeatherPayload,
 } from './types';
 
 const GUEST_THEME_KEY = 'orbit_guest_theme';
@@ -138,39 +138,9 @@ const DEFAULT_SETTINGS: UserSettings = {
   bingAuto: false,
   enableTilt: true,
   enableAnimations: true,
-  showSeconds: false,
   dockStyle: 'card',
   searchIconOnly: false,
   allowGuest: true,
-  weatherCity: 'Shanghai',
-  weatherLabel: '上海',
-  weatherConfig: {
-    label: '上海',
-    query: '上海',
-    lat: 31.2304,
-    lon: 121.4737,
-    unit: 'C',
-    style: 'standard',
-    customText: '',
-    showFeelsLike: true,
-    showHumidity: true,
-    showWind: false,
-    showPrecip: false,
-    showPressure: false,
-    showHiLo: true,
-    forecastDays: 2,
-    refreshMinutes: 30,
-  },
-  hitokotoConfig: {
-    mode: 'auto',
-    apiUrl: '',
-    types: ['a', 'd', 'i', 'k'],
-    autoRotate: true,
-    intervalSeconds: 30,
-    showAuthor: true,
-    align: 'center',
-    customQuotes: [],
-  },
   monitorConfig: {
     title: '',
     showNetSpeed: true,
@@ -195,16 +165,11 @@ const DEFAULT_SETTINGS: UserSettings = {
     showInTopBar: false,
   },
   visibleItems: {
-    clock: true,
     search: true,
-    weather: true,
     monitor: true,
-    hitokoto: true,
     bookmarks: true,
   },
-  cardlessItems: {
-    clock: true,
-  },
+  cardlessItems: {},
   hasCustomLayout: false,
   layout: null,
   engines: [
@@ -220,19 +185,6 @@ const DEFAULT_SETTINGS: UserSettings = {
 
 function mergeUserSettings(raw?: Partial<UserSettings> | Partial<PublicConfig>): UserSettings {
   const s = (raw || {}) as Partial<UserSettings>;
-  const hasLegacyCity = Boolean(s.weatherCity && !s.weatherConfig);
-  const weatherConfig = {
-    ...DEFAULT_SETTINGS.weatherConfig,
-    ...(s.weatherConfig || {}),
-    ...(hasLegacyCity
-      ? {
-          query: s.weatherCity || DEFAULT_SETTINGS.weatherConfig.query,
-          label: s.weatherLabel || s.weatherCity || DEFAULT_SETTINGS.weatherConfig.label,
-          lat: undefined,
-          lon: undefined,
-        }
-      : {}),
-  };
 
   const resolvedBlur =
     typeof s.glassBlur === 'number'
@@ -275,17 +227,6 @@ function mergeUserSettings(raw?: Partial<UserSettings> | Partial<PublicConfig>):
       customUrl: typeof s.resourceCdn?.customUrl === 'string' ? s.resourceCdn.customUrl : '',
     },
     localWallpapers: Array.isArray(s.localWallpapers) ? s.localWallpapers : [],
-    weatherConfig,
-    hitokotoConfig: {
-      ...DEFAULT_SETTINGS.hitokotoConfig,
-      ...(s.hitokotoConfig || {}),
-      types: Array.isArray(s.hitokotoConfig?.types)
-        ? s.hitokotoConfig.types
-        : DEFAULT_SETTINGS.hitokotoConfig.types,
-      customQuotes: Array.isArray(s.hitokotoConfig?.customQuotes)
-        ? s.hitokotoConfig.customQuotes
-        : DEFAULT_SETTINGS.hitokotoConfig.customQuotes,
-    },
     monitorConfig: {
       ...DEFAULT_SETTINGS.monitorConfig,
       ...(s.monitorConfig || {}),
@@ -359,7 +300,6 @@ export function App() {
   const [clipsMeta, setClipsMeta] = useState<ClipsMeta | null>(null);
   const [filesData, setFilesData] = useState<FilesResponse | null>(null);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
-  const [weather, setWeather] = useState<WeatherPayload | null>(null);
   const [bingItems, setBingItems] = useState<BingWallpaperItem[]>([]);
   const [bingIdx, setBingIdx] = useState(0);
 
@@ -407,7 +347,6 @@ export function App() {
     bookmarks: false,
     clips: false,
     files: false,
-    weather: false,
     bing: false,
   });
 
@@ -419,6 +358,9 @@ export function App() {
   const isGuest = Boolean(
     auth && auth.initialized && !isAuthenticated && publicCfg?.allowGuest && !initialShareCode,
   );
+  const needsInitialSetupWizard = Boolean(auth && !auth.initialized && !initialShareCode);
+  const needsPluginOnboarding = Boolean(isAdmin && auth?.onboarding_pending);
+  const showingSetupWizard = needsInitialSetupWizard || needsPluginOnboarding;
   const canViewMonitor = Boolean(
     isAuthenticated && (auth?.user?.role === 'admin' || auth?.user?.share_scopes?.monitor),
   );
@@ -513,7 +455,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workspaceReady, animationsEnabled]);
 
-  const appVersion = auth?.version || publicCfg?.version || '0.2.3';
+  const appVersion = auth?.version || publicCfg?.version || '0.3.0';
 
   const siteConfig: SiteConfig = useMemo(() => {
     const serverCfg = auth?.site_config || publicCfg?.siteConfig;
@@ -716,27 +658,6 @@ export function App() {
     [canViewMonitor, isPluginEnabled, settings.monitorConfig.diskMount],
   );
 
-  const fetchWeather = useCallback(
-    async (wc: UserSettings['weatherConfig'], refresh = false, throwOnError = false) => {
-      try {
-        const w = await api.getWeather({
-          lat: wc.lat,
-          lon: wc.lon,
-          label: wc.label,
-          city: wc.query,
-          stationId: wc.stationId,
-          provider: wc.provider,
-          caiyunToken: wc.caiyunToken,
-          refresh,
-        });
-        setWeather(w);
-      } catch (e) {
-        if (throwOnError) throw e;
-      }
-    },
-    [],
-  );
-
   const refreshPlugins = useCallback(async () => {
     try {
       const res = await api.listPlugins();
@@ -751,7 +672,6 @@ export function App() {
       bookmarks: false,
       clips: false,
       files: false,
-      weather: false,
       bing: false,
     };
 
@@ -761,21 +681,12 @@ export function App() {
       try {
         const pub = await api.getPublicConfig();
         const pubPlugins = pub.plugins || [];
-        const mergedPub = mergePluginRecords(BUILTIN_PLUGINS, pubPlugins);
-        const weatherRec = mergedPub.find((p) => p.manifest.id === 'orbit.weather');
-        const weatherOn =
-          weatherRec?.installed !== false &&
-          weatherRec?.enabled !== false &&
-          weatherRec?.manifest.access.guest.mode !== 'hidden';
 
         if (st.initialized && pub.allowGuest) {
           const guestSettings = mergeUserSettings(pub);
           guestSettings.visibleItems = {
             ...guestSettings.visibleItems,
-            clock: guestSettings.visibleItems.clock !== false,
             search: guestSettings.visibleItems.search !== false,
-            weather: guestSettings.visibleItems.weather !== false,
-            hitokoto: guestSettings.visibleItems.hitokoto !== false,
             monitor: false,
             bookmarks: false,
           };
@@ -806,19 +717,6 @@ export function App() {
           setFilesData(null);
           setMetrics(null);
           setWorkspaceReady(true);
-
-          // On-demand: only fetch public weather if the weather widget is visible
-          if (weatherOn && guestSettings.visibleItems.weather !== false) {
-            loadedRef.current.weather = true;
-            void api
-              .getPublicWeather()
-              .then((pw) => {
-                if (pw) setWeather(pw);
-              })
-              .catch(() => {});
-          } else {
-            setWeather(null);
-          }
           return;
         }
 
@@ -858,8 +756,6 @@ export function App() {
       enabled('orbit.bookmarks') && mergedSettings.visibleItems.bookmarks !== false;
     const monitorVisibleOnBoot =
       userCanMonitor && enabled('orbit.monitor') && mergedSettings.visibleItems.monitor !== false;
-    const weatherVisibleOnBoot =
-      enabled('orbit.weather') && mergedSettings.visibleItems.weather !== false;
     const bingNeededOnBoot = mergedSettings.wallpaperMode === 'bing';
 
     // Fetch only fast local data for currently visible desktop cards before revealing workspace
@@ -890,7 +786,6 @@ export function App() {
     setClipsMeta(null);
     setFilesData(null);
     setMetrics(metricRes?.metrics || null);
-    if (!weatherVisibleOnBoot) setWeather(null);
     if (!bingNeededOnBoot) setBingItems([]);
     setWorkspaceReady(true);
 
@@ -902,11 +797,7 @@ export function App() {
         .then((res) => setBingItems(res.items || []))
         .catch(() => {});
     }
-    if (weatherVisibleOnBoot) {
-      loadedRef.current.weather = true;
-      void fetchWeather(mergedSettings.weatherConfig);
-    }
-  }, [fetchWeather]);
+  }, []);
 
   useEffect(() => {
     void loadWorkspace();
@@ -915,7 +806,6 @@ export function App() {
   const bookmarksEnabled = isPluginEnabled('orbit.bookmarks');
   const clipboardEnabled = isPluginEnabled('orbit.clipboard');
   const monitorEnabled = isPluginEnabled('orbit.monitor');
-  const weatherEnabled = isPluginEnabled('orbit.weather');
 
   const bookmarksVisible = useMemo(
     () => resolvedWidgets.some((w) => w.key === 'bookmarks' && w.visible),
@@ -925,14 +815,11 @@ export function App() {
     () => resolvedWidgets.some((w) => w.key === 'monitor' && w.visible),
     [resolvedWidgets],
   );
-  const weatherVisible = useMemo(
-    () => resolvedWidgets.some((w) => w.key === 'weather' && w.visible),
-    [resolvedWidgets],
-  );
 
   // On-demand Monitor polling: only active when Monitor card is visible or Monitor settings tab is open
   const monitorActive =
     workspaceReady &&
+    !showingSetupWizard &&
     canViewMonitor &&
     monitorEnabled &&
     (monitorVisible || (settingsModalOpen && settingsTab === 'monitor'));
@@ -950,44 +837,6 @@ export function App() {
     const id = window.setInterval(fetchMetrics, Math.max(2, monitorRefreshSec) * 1000);
     return () => window.clearInterval(id);
   }, [monitorActive, monitorMount, monitorRefreshSec]);
-
-  // On-demand Weather loading & polling: only active when Weather card is visible or Weather settings tab is open
-  const weatherActive =
-    workspaceReady &&
-    (isAuthenticated || isGuest) &&
-    weatherEnabled &&
-    (weatherVisible || (settingsModalOpen && settingsTab === 'weather'));
-  const weatherRefreshMin = settings.weatherConfig?.refreshMinutes || 30;
-  useEffect(() => {
-    if (!weatherActive) return;
-    if (!loadedRef.current.weather) {
-      loadedRef.current.weather = true;
-      if (isAuthenticated) {
-        void fetchWeather(settings.weatherConfig, false);
-      } else {
-        void api
-          .getPublicWeather()
-          .then((pw) => {
-            if (pw) setWeather(pw);
-          })
-          .catch(() => {});
-      }
-    }
-    const id = window.setInterval(() => {
-      if (isAuthenticated) {
-        void fetchWeather(settings.weatherConfig, true);
-      } else {
-        void api.getPublicWeather().then(setWeather).catch(() => {});
-      }
-    }, Math.max(5, weatherRefreshMin) * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, [
-    fetchWeather,
-    isAuthenticated,
-    settings.weatherConfig,
-    weatherActive,
-    weatherRefreshMin,
-  ]);
 
   // On-demand Bookmarks loading when card is revealed, settings tab opens, modal opens, or search activates
   const bookmarksNeeded =
@@ -1042,7 +891,11 @@ export function App() {
   }, [workspaceReady, settings.wallpaperMode]);
 
   const { peers, selfPeerId, wsConnected, p2pProgress, sendFileP2P } = useOrbitWS({
-    enabled: workspaceReady && isAuthenticated && (clipboardEnabled || isPluginEnabled('orbit.transfer')),
+    enabled:
+      workspaceReady &&
+      !showingSetupWizard &&
+      isAuthenticated &&
+      (clipboardEnabled || isPluginEnabled('orbit.transfer')),
     onClipsChanged: (ev) => {
       void refreshClips();
       const shouldNotify =
@@ -1294,7 +1147,6 @@ export function App() {
           if (id === 'orbit.bookmarks') loadedRef.current.bookmarks = false;
           if (id === 'orbit.clipboard') loadedRef.current.clips = false;
           if (id === 'orbit.transfer') loadedRef.current.files = false;
-          if (id === 'orbit.weather') loadedRef.current.weather = false;
         } else {
           if (id === 'orbit.clipboard' && activeDrawer === 'clipboard') setActiveDrawer(null);
           if (id === 'orbit.transfer' && activeDrawer === 'files') setActiveDrawer(null);
@@ -1370,14 +1222,9 @@ export function App() {
       bookmarks.length,
       activeGroupId,
       settings.dockStyle,
-      Boolean(weather),
       Boolean(metrics),
       settings.monitorConfig.metrics.join(','),
       settings.monitorConfig.columns,
-      settings.weatherConfig.forecastDays,
-      settings.weatherConfig.style || 'standard',
-      settings.weatherConfig.customText || '',
-      settings.hitokotoConfig.showAuthor ? 'ha' : 'nha',
       settings.searchIconOnly,
       settings.footer.enabled ? 'fe' : 'nfe',
       settings.footer.links.length,
@@ -1476,7 +1323,7 @@ export function App() {
   );
 
   useEffect(() => {
-    if ((!isAuthenticated && !isGuest) || !transferEnabled) return;
+    if (showingSetupWizard || (!isAuthenticated && !isGuest) || !transferEnabled) return;
     const onEnter = (e: DragEvent) => {
       if (layoutEditing) return;
       if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
@@ -1515,10 +1362,11 @@ export function App() {
       window.removeEventListener('dragover', onOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [isAuthenticated, isGuest, layoutEditing, transferEnabled, uploadFiles]);
+  }, [isAuthenticated, isGuest, layoutEditing, showingSetupWizard, transferEnabled, uploadFiles]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (showingSetupWizard) return;
       const tag = (document.activeElement as HTMLElement | null)?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
@@ -1595,7 +1443,7 @@ export function App() {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('click', onDocClick);
     };
-  }, [authModalOpen, isAuthenticated, promptGuestLogin, resolvedDrawers, settingsModalOpen]);
+  }, [authModalOpen, isAuthenticated, promptGuestLogin, resolvedDrawers, settingsModalOpen, showingSetupWizard]);
 
   const cycleZone = useCallback(() => {
     const order: NetworkZone[] = ['lan', 'tailscale', 'wan'];
@@ -1953,12 +1801,6 @@ export function App() {
     onUploadWallpaper: (f) => void handleUploadWallpaper(f),
     onDeleteLocalWallpaper: (url) => void handleDeleteLocalWallpaper(url),
 
-    weather,
-    refreshWeather: async (override, refresh = true) => {
-      const merged = { ...settings.weatherConfig, ...(override || {}) };
-      await fetchWeather(merged, refresh, true);
-    },
-
     metrics,
     refreshMetrics: () => refreshMetrics(),
 
@@ -2035,6 +1877,44 @@ export function App() {
     return renderBootSplash('visible');
   }
 
+  const renderOverlayToasts = () => (
+    <div
+      data-glass={resolvedTheme}
+      className="orbit-shell fixed top-4 left-1/2 -translate-x-1/2 z-[70] flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"
+    >
+      {notifications.map((t) => (
+        <div
+          key={t.id}
+          className="pointer-events-auto glass-strong rounded-full px-4 py-2 text-xs flex items-center gap-2 toast-slide-down shadow-lg"
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ background: t.warn ? 'var(--warn)' : 'var(--ok)' }}
+          />
+          <span>{t.msg}</span>
+        </div>
+      ))}
+    </div>
+  );
+
+  if (showingSetupWizard) {
+    return (
+      <>
+        <SetupWizard
+          initialStep={needsPluginOnboarding ? 'plugins' : 'account'}
+          siteName={effectiveSiteName}
+          siteLogo={effectiveSiteLogo}
+          theme={resolvedTheme}
+          onToggleTheme={toggleDayNight}
+          onCompleted={loadWorkspace}
+          onToast={showToast}
+        />
+        {renderOverlayToasts()}
+        {splashState === 'leaving' && renderBootSplash('leaving')}
+      </>
+    );
+  }
+
   if (!isAuthenticated && !isGuest) {
     return (
       <>
@@ -2048,23 +1928,7 @@ export function App() {
           onAuthenticated={loadWorkspace}
           onToast={showToast}
         />
-        <div
-          data-glass={resolvedTheme}
-          className="orbit-shell fixed top-4 left-1/2 -translate-x-1/2 z-[70] flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"
-        >
-          {notifications.map((t) => (
-            <div
-              key={t.id}
-              className="pointer-events-auto glass-strong rounded-full px-4 py-2 text-xs flex items-center gap-2 toast-slide-down shadow-lg"
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ background: t.warn ? 'var(--warn)' : 'var(--ok)' }}
-              />
-              <span>{t.msg}</span>
-            </div>
-          ))}
-        </div>
+        {renderOverlayToasts()}
         {splashState === 'leaving' && renderBootSplash('leaving')}
       </>
     );

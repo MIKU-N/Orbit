@@ -1,0 +1,101 @@
+name: Build and Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach artifacts to (e.g. v0.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build Binaries & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build frontend assets
+        working-directory: web
+        run: |
+          npm ci || npm install
+          npm run build
+          mkdir -p ../internal/webui/dist
+          touch ../internal/webui/dist/.gitkeep
+
+      - name: Run Go unit tests
+        run: go test -count=1 ./...
+
+      - name: Cross-compile static binaries
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          VER: ${{ steps.tag.outputs.version }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p release-dist
+          LDFLAGS="-s -w -X orbit/internal/config.Version=${VER}"
+          for target in "linux amd64" "linux arm64" "darwin amd64" "darwin arm64"; do
+            read -r goos goarch <<< "$target"
+            out="release-dist/orbit-${TAG}-${goos}-${goarch}"
+            echo "Building ${out}..."
+            GOOS="${goos}" GOARCH="${goarch}" go build -trimpath -ldflags="${LDFLAGS}" -o "${out}" ./cmd/orbit
+          done
+          (cd release-dist && sha256sum orbit-* > checksums.txt)
+          ls -lh release-dist/
+          cat release-dist/checksums.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading built assets..."
+            gh release upload "${TAG}" release-dist/* --clobber
+          else
+            echo "Creating new release ${TAG}..."
+            gh release create "${TAG}" release-dist/* \
+              --title "Orbit (星轨) ${TAG}" \
+              --generate-notes
+          fi
