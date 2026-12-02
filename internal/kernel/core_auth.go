@@ -74,6 +74,7 @@ func (k *Kernel) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"user":          user,
 		"detected_zone": zone,
 		"client_ip":     clientIP,
+		"site_config":   k.SiteBranding(),
 		"limits": map[string]int64{
 			"lan_mb": k.cfg.LANMaxMB,
 			"ts_mb":  k.cfg.TSMaxMB,
@@ -376,7 +377,7 @@ func (k *Kernel) syncAppearanceSettings(srcUserID, dstUserID int64) {
 		"glassTheme", "themeMode", "glassBlur", "glassBlurMode", "glassAlpha", "glassRadius", "bgDim",
 		"fontConfig", "resourceCdn", "wallpaperMode", "wallpaperPreset", "wallpaperCustom",
 		"localWallpapers", "localWallpaperRotate", "localWallpaperIntervalMin",
-		"bingAuto", "enableTilt", "enableAnimations", "footer", "cardlessItems",
+		"bingAuto", "enableTilt", "enableAnimations", "footer", "siteConfig", "cardlessItems",
 	} {
 		if v, ok := srcMap[key]; ok {
 			dstMap[key] = v
@@ -516,6 +517,14 @@ func (k *Kernel) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		plugin.WriteErr(w, http.StatusBadRequest, "invalid settings JSON")
 		return
 	}
+	if scRaw, ok := check["siteConfig"].(map[string]any); ok {
+		cleanSC := sanitizeSiteBrandingMap(scRaw)
+		check["siteConfig"] = map[string]any{
+			"name":         cleanSC.Name,
+			"logo":         cleanSC.Logo,
+			"showInTopBar": cleanSC.ShowInTopBar,
+		}
+	}
 	normalized, _ := json.Marshal(check)
 
 	now := time.Now().UTC()
@@ -527,7 +536,96 @@ func (k *Kernel) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		plugin.WriteErr(w, http.StatusInternalServerError, "database error")
 		return
 	}
-	plugin.WriteJSON(w, http.StatusOK, map[string]any{"settings": json.RawMessage(normalized)})
+	if u.Role == "admin" {
+		k.InvalidateSiteBranding()
+	}
+	plugin.WriteJSON(w, http.StatusOK, map[string]any{
+		"settings":    json.RawMessage(normalized),
+		"site_config": k.SiteBranding(),
+	})
+}
+
+func sanitizeSiteName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > 64 {
+		s = strings.TrimSpace(string(runes[:64]))
+	}
+	return s
+}
+
+func sanitizeSiteLogo(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.ContainsAny(s, "\r\n\"'<>`") {
+		return ""
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return s
+	}
+	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") {
+		return s
+	}
+	return ""
+}
+
+func sanitizeSiteBrandingMap(m map[string]any) SiteBranding {
+	var b SiteBranding
+	if m == nil {
+		return b
+	}
+	if v, ok := m["name"].(string); ok {
+		b.Name = sanitizeSiteName(v)
+	}
+	if v, ok := m["logo"].(string); ok {
+		b.Logo = sanitizeSiteLogo(v)
+	}
+	if v, ok := m["showInTopBar"].(bool); ok {
+		b.ShowInTopBar = v
+	}
+	return b
+}
+
+// InvalidateSiteBranding clears the cached site branding so subsequent requests reload from DB.
+func (k *Kernel) InvalidateSiteBranding() {
+	k.brandMu.Lock()
+	k.brandLoaded = false
+	k.brandMu.Unlock()
+}
+
+// SiteBranding returns the effective site-wide custom name & logo (admin DB setting with env fallback).
+func (k *Kernel) SiteBranding() SiteBranding {
+	k.brandMu.RLock()
+	if k.brandLoaded {
+		b := k.brand
+		k.brandMu.RUnlock()
+		return b
+	}
+	k.brandMu.RUnlock()
+
+	_, src := k.LoadAdminSettingsMap()
+	var b SiteBranding
+	if scRaw, ok := src["siteConfig"].(map[string]any); ok {
+		b = sanitizeSiteBrandingMap(scRaw)
+	}
+	if b.Name == "" && k.cfg != nil && k.cfg.SiteName != "" {
+		b.Name = sanitizeSiteName(k.cfg.SiteName)
+	}
+	if b.Logo == "" && k.cfg != nil && k.cfg.SiteLogo != "" {
+		b.Logo = sanitizeSiteLogo(k.cfg.SiteLogo)
+	}
+
+	k.brandMu.Lock()
+	k.brand = b
+	k.brandLoaded = true
+	k.brandMu.Unlock()
+	return b
 }
 
 func (k *Kernel) LoadAdminSettingsMap() (int64, map[string]any) {
@@ -563,6 +661,7 @@ func (k *Kernel) handlePublicConfig(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"version":    config.Version,
 		"allowGuest": allowGuest,
+		"siteConfig": k.SiteBranding(),
 	}
 	if !allowGuest {
 		plugin.WriteJSON(w, http.StatusOK, out)

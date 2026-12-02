@@ -307,7 +307,8 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
       deletedAssets.filter((a) => a.category === 'wallpapers').map((a) => a.url),
     );
     const fontUrls = new Set(deletedAssets.filter((a) => a.category === 'fonts').map((a) => a.url));
-    if (wpUrls.size === 0 && fontUrls.size === 0) return;
+    const iconUrls = new Set(deletedAssets.filter((a) => a.category === 'icons').map((a) => a.url));
+    if (wpUrls.size === 0 && fontUrls.size === 0 && iconUrls.size === 0) return;
 
     host.updateSettings((prev) => {
       let next = prev;
@@ -338,6 +339,15 @@ export function FileManagerPanel({ highlightSection }: { highlightSection?: stri
           fontConfig: {
             activeId: removedIds.has(fc.activeId) ? 'noto-sans' : fc.activeId,
             customFonts: remainingFonts,
+          },
+        };
+      }
+      if (iconUrls.size > 0 && prev.siteConfig?.logo && iconUrls.has(prev.siteConfig.logo)) {
+        next = {
+          ...next,
+          siteConfig: {
+            ...prev.siteConfig,
+            logo: '',
           },
         };
       }

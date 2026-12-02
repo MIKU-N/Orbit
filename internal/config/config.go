@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the current Orbit release version (overridable via -ldflags).
-var Version = "0.2.2"
+var Version = "0.2.3"
 
 // DefaultMaxClips is the default maximum number of clipboard items retained per user.
 const DefaultMaxClips = 200
@@ -26,6 +26,9 @@ type Config struct {
 	MaxClips     int
 	TrustProxy   bool
 	WANHosts     map[string]struct{}
+	TSHosts      map[string]struct{}
+	SiteName     string
+	SiteLogo     string
 	JWTSecret    []byte
 	AdminUser    string
 	AdminPass    string
@@ -83,13 +86,8 @@ func Load() (*Config, error) {
 		}
 	}
 
-	wanHosts := make(map[string]struct{})
-	for _, h := range strings.Split(os.Getenv("ORBIT_WAN_HOSTS"), ",") {
-		h = strings.ToLower(strings.TrimSpace(h))
-		if h != "" {
-			wanHosts[h] = struct{}{}
-		}
-	}
+	wanHosts := parseHostSet(os.Getenv("ORBIT_WAN_HOSTS"))
+	tsHosts := parseHostSet(os.Getenv("ORBIT_TS_HOSTS"))
 
 	secret, err := loadOrCreateSecret(dataDir, strings.TrimSpace(os.Getenv("ORBIT_JWT_SECRET")))
 	if err != nil {
@@ -106,10 +104,25 @@ func Load() (*Config, error) {
 		MaxClips:     envMaxCount("ORBIT_MAX_CLIPS", DefaultMaxClips),
 		TrustProxy:   envBool("ORBIT_TRUST_PROXY", true),
 		WANHosts:     wanHosts,
+		TSHosts:      tsHosts,
+		SiteName:     strings.TrimSpace(os.Getenv("ORBIT_SITE_NAME")),
+		SiteLogo:     strings.TrimSpace(os.Getenv("ORBIT_SITE_LOGO")),
 		JWTSecret:    secret,
 		AdminUser:    strings.TrimSpace(os.Getenv("ORBIT_ADMIN_USER")),
 		AdminPass:    os.Getenv("ORBIT_ADMIN_PASS"),
 	}, nil
+}
+
+func parseHostSet(raw string) map[string]struct{} {
+	set := make(map[string]struct{})
+	for _, h := range strings.Split(raw, ",") {
+		h = strings.ToLower(strings.TrimSpace(h))
+		h = strings.TrimSuffix(h, ".")
+		if h != "" {
+			set[h] = struct{}{}
+		}
+	}
+	return set
 }
 
 func loadOrCreateSecret(dataDir, envSecret string) ([]byte, error) {

@@ -425,8 +425,11 @@ func (k *Kernel) Routes() http.Handler {
 		p.RegisterRoutes(&routeGroup{k: k, mux: mux, pluginID: id})
 	}
 
-	// Embedded React SPA
-	mux.Handle("/", webui.Handler())
+	// Embedded React SPA (with dynamic custom site name & logo injection)
+	mux.Handle("/", webui.HandlerWithBranding(func() (string, string) {
+		b := k.SiteBranding()
+		return b.Name, b.Logo
+	}))
 
 	return withCORS(mux)
 }

@@ -34,6 +34,11 @@ services:
       - ORBIT_TRUST_PROXY=${ORBIT_TRUST_PROXY:-false}
       # 若同时通过公网域名反代访问，填入逗号分隔的公网域名，强制按 WAN 策略限额
       - ORBIT_WAN_HOSTS=${ORBIT_WAN_HOSTS:-}
+      # 若通过自定义公网域名直连 Tailscale IP（非 VPS 反代），可在此填入域名白名单
+      # - ORBIT_TS_HOSTS=${ORBIT_TS_HOSTS:-}
+      # 可选：自定义网站默认名称与 Logo（也可在网页「设置中心 -> 外观字体」在线修改）
+      # - ORBIT_SITE_NAME=${ORBIT_SITE_NAME:-}
+      # - ORBIT_SITE_LOGO=${ORBIT_SITE_LOGO:-}
       # 首次启动推荐通过网页引导创建管理员；如需无界面自动初始化可在 .env 中设置：
       # - ORBIT_ADMIN_USER=${ORBIT_ADMIN_USER:-}
       # - ORBIT_ADMIN_PASS=${ORBIT_ADMIN_PASS:-}

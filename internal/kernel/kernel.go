@@ -26,6 +26,12 @@ type scheduledTask struct {
 	job      func(context.Context)
 }
 
+type SiteBranding struct {
+	Name         string `json:"name"`
+	Logo         string `json:"logo"`
+	ShowInTopBar bool   `json:"showInTopBar"`
+}
+
 type Kernel struct {
 	db     *sql.DB
 	cfg    *config.Config
@@ -40,6 +46,10 @@ type Kernel struct {
 	externals    map[string]*externalPluginEntry
 	jobs         []scheduledTask
 	cancelJobs   context.CancelFunc
+
+	brandMu     sync.RWMutex
+	brandLoaded bool
+	brand       SiteBranding
 }
 
 func New(conn *sql.DB, cfg *config.Config) *Kernel {

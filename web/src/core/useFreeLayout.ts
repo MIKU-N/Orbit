@@ -24,6 +24,11 @@ interface PlacedRect {
   h: number;
   minW: number;
   z: number;
+  /** Original blueprint geometry (in stage-relative space) used to distinguish true side-by-side rows from stacked cards. */
+  origLeft: number;
+  origRight: number;
+  origTop: number;
+  origW: number;
 }
 
 const EDGE_PAD = 12;
@@ -32,6 +37,14 @@ const FOOTER_CLEARANCE = 14;
 const SNAP_ENTER = 8;
 const SNAP_RELEASE = 13;
 const BASE_WIDGET_Z = 10;
+
+function isMobileViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 767px)').matches;
+  }
+  return window.innerWidth < 768;
+}
 
 /**
  * Compacts widget z-indices into a bounded range (BASE_WIDGET_Z .. BASE_WIDGET_Z + N)
@@ -70,16 +83,40 @@ function rectsOverlap(a: PlacedRect, b: PlacedRect, gap: number): boolean {
 }
 
 /**
- * Resolves any card overlaps caused by narrow viewports, extreme aspect ratios,
- * or async widget height growth (e.g. font load, wrapping text, bookmark count).
+ * Checks whether two cards were originally placed side-by-side (horizontally disjoint on the same row)
+ * rather than stacked vertically. Prevents vertically-stacked cards (e.g. a tall card expanding onto
+ * a short card like hitokoto/search below it) from ever being falsely pushed sideways.
+ */
+function wereOriginallySideBySide(a: PlacedRect, b: PlacedRect): boolean {
+  const origHorizOverlap = Math.min(a.origRight, b.origRight) - Math.max(a.origLeft, b.origLeft);
+  const minOrigW = Math.max(1, Math.min(a.origW, b.origW));
+  if (origHorizOverlap > minOrigW * 0.15) {
+    return false;
+  }
+  const maxH = Math.max(a.h, b.h, 48);
+  return Math.abs(a.origTop - b.origTop) <= maxH * 0.7;
+}
+
+function setStyleIfChanged(el: HTMLElement, prop: 'left' | 'top' | 'width' | 'height' | 'zIndex', val: string) {
+  if (el.style[prop] !== val) {
+    el.style[prop] = val;
+  }
+}
+
+/**
+ * Resolves card overlaps across viewport widths, aspect ratios, and async height growth
+ * while strictly preserving original row/column topology.
  */
 function resolveOverlaps(placed: PlacedRect[], canvasW: number): void {
   if (placed.length < 2) return;
   const usableW = Math.max(240, canvasW - EDGE_PAD * 2);
 
-  placed.sort((a, b) => (Math.abs(a.top - b.top) > 16 ? a.top - b.top : a.left - b.left));
+  // Order deterministically by original blueprint top-to-bottom, left-to-right.
+  placed.sort((a, b) =>
+    Math.abs(a.origTop - b.origTop) > 16 ? a.origTop - b.origTop : a.origLeft - b.origLeft,
+  );
 
-  const maxPasses = placed.length * 3;
+  const maxPasses = placed.length * 4;
   for (let pass = 0; pass < maxPasses; pass += 1) {
     let moved = false;
 
@@ -89,18 +126,16 @@ function resolveOverlaps(placed: PlacedRect[], canvasW: number): void {
         const b = placed[j];
         if (!rectsOverlap(a, b, ITEM_GAP - 2)) continue;
 
-        const overlapY = Math.min(a.top + a.h, b.top + b.h) - Math.max(a.top, b.top);
-        const minH = Math.max(1, Math.min(a.h, b.h));
-        const looksSideBySide = overlapY / minH > 0.45;
+        const isRowPair = wereOriginallySideBySide(a, b);
 
-        // If two cards were side-by-side and can still fit side-by-side by shrinking/shifting horizontally, do that first.
-        if (looksSideBySide && a.minW + b.minW + ITEM_GAP <= usableW) {
-          const leftCard = a.left <= b.left ? a : b;
+        // 1. True side-by-side pair: keep them side-by-side if their min widths still fit.
+        if (isRowPair && a.minW + b.minW + ITEM_GAP <= usableW) {
+          const leftCard = a.origLeft <= b.origLeft ? a : b;
           const rightCard = leftCard === a ? b : a;
           const totalNeeded = leftCard.w + rightCard.w + ITEM_GAP;
 
           if (totalNeeded > usableW) {
-            const scale = (usableW - ITEM_GAP) / (leftCard.w + rightCard.w);
+            const scale = (usableW - ITEM_GAP) / Math.max(1, leftCard.w + rightCard.w);
             const nextLeftW = Math.max(leftCard.minW, Math.floor(leftCard.w * scale));
             const nextRightW = Math.max(
               rightCard.minW,
@@ -113,8 +148,8 @@ function resolveOverlaps(placed: PlacedRect[], canvasW: number): void {
             if (finalLeftW + nextRightW + ITEM_GAP <= usableW) {
               leftCard.w = finalLeftW;
               rightCard.w = nextRightW;
-              leftCard.el.style.width = `${leftCard.w}px`;
-              rightCard.el.style.width = `${rightCard.w}px`;
+              setStyleIfChanged(leftCard.el, 'width', `${leftCard.w}px`);
+              setStyleIfChanged(rightCard.el, 'width', `${rightCard.w}px`);
               leftCard.h = leftCard.el.offsetHeight || leftCard.h;
               rightCard.h = rightCard.el.offsetHeight || rightCard.h;
               const startX = Math.max(
@@ -127,12 +162,14 @@ function resolveOverlaps(placed: PlacedRect[], canvasW: number): void {
               continue;
             }
           } else {
-            // Try pushing rightCard to the right of leftCard, shifting leftCard left if needed
+            // Try nudging horizontally without shrinking widths.
             let nextRightLeft = leftCard.left + leftCard.w + ITEM_GAP;
             if (nextRightLeft + rightCard.w <= canvasW - EDGE_PAD) {
-              rightCard.left = nextRightLeft;
-              moved = true;
-              continue;
+              if (rightCard.left !== nextRightLeft) {
+                rightCard.left = nextRightLeft;
+                moved = true;
+                continue;
+              }
             }
             const overflow = nextRightLeft + rightCard.w - (canvasW - EDGE_PAD);
             const nextLeftLeft = Math.max(EDGE_PAD, leftCard.left - overflow);
@@ -146,8 +183,42 @@ function resolveOverlaps(placed: PlacedRect[], canvasW: number): void {
           }
         }
 
-        // Otherwise resolve vertically by pushing the lower card down below the upper card
-        const upper = a.top <= b.top ? a : b;
+        // 2. Side-by-side pair that can no longer fit on one row -> stack cleanly & center.
+        if (isRowPair && a.minW + b.minW + ITEM_GAP > usableW) {
+          const upper = a.origLeft <= b.origLeft ? a : b;
+          const lower = upper === a ? b : a;
+          const stackedW = Math.min(usableW, Math.max(upper.w, lower.w));
+          const upperW = Math.max(upper.minW, Math.min(usableW, stackedW));
+          const lowerW = Math.max(lower.minW, Math.min(usableW, stackedW));
+          if (upper.w !== upperW) {
+            upper.w = upperW;
+            setStyleIfChanged(upper.el, 'width', `${upper.w}px`);
+            upper.h = upper.el.offsetHeight || upper.h;
+          }
+          if (lower.w !== lowerW) {
+            lower.w = lowerW;
+            setStyleIfChanged(lower.el, 'width', `${lower.w}px`);
+            lower.h = lower.el.offsetHeight || lower.h;
+          }
+          upper.left = Math.max(EDGE_PAD, Math.round((canvasW - upper.w) / 2));
+          lower.left = Math.max(EDGE_PAD, Math.round((canvasW - lower.w) / 2));
+          const targetTop = Math.round(upper.top + upper.h + ITEM_GAP);
+          if (lower.top < targetTop) {
+            lower.top = targetTop;
+            moved = true;
+            continue;
+          }
+        }
+
+        // 3. Vertically stacked pair: preserve original top-to-bottom order and push lower card down.
+        const upper =
+          Math.abs(a.origTop - b.origTop) > 4
+            ? a.origTop <= b.origTop
+              ? a
+              : b
+            : a.top <= b.top
+              ? a
+              : b;
         const lower = upper === a ? b : a;
         const targetTop = Math.round(upper.top + upper.h + ITEM_GAP);
         if (lower.top < targetTop) {
@@ -226,178 +297,188 @@ export function useFreeLayout({
     }
   }, []);
 
-  const computeDefaultLayout = useCallback((): FreeLayoutMap => {
-    const canvas = canvasRef.current;
-    const W = Math.max(canvas?.clientWidth || window.innerWidth, 768);
-    const { topBarH, footerH } = measureChromeHeights();
-    const availH = Math.max(window.innerHeight - topBarH - footerH, 360);
-    const contentW = Math.min(980, Math.max(320, W - 64));
-    const leftEdge = Math.round((W - contentW) / 2);
-    const gap = ITEM_GAP;
+  const computeDefaultLayout = useCallback(
+    (explicitW?: number): FreeLayoutMap => {
+      const canvas = canvasRef.current;
+      const W = Math.max(explicitW || canvas?.clientWidth || window.innerWidth, 320);
+      const { topBarH, footerH } = measureChromeHeights();
+      const availH = Math.max(window.innerHeight - topBarH - footerH, 360);
+      const horizontalMargin = W >= 900 ? 64 : EDGE_PAD * 2;
+      const contentW = Math.min(980, Math.max(280, W - horizontalMargin));
+      const leftEdge = Math.round((W - contentW) / 2);
+      const gap = ITEM_GAP;
 
-    const isVis = (id: string) => visibleWidgets.some((w) => w.key === id);
-    const showClock = isVis('clock');
-    const showSearch = isVis('search');
-    const showW = isVis('weather');
-    const showM = isVis('monitor');
-    const showHitokoto = isVis('hitokoto');
-    const showBookmarks = isVis('bookmarks');
+      const isVis = (id: string) => visibleWidgets.some((w) => w.key === id);
+      const showClock = isVis('clock');
+      const showSearch = isVis('search');
+      const showW = isVis('weather');
+      const showM = isVis('monitor');
+      const showHitokoto = isVis('hitokoto');
+      const showBookmarks = isVis('bookmarks');
 
-    const weatherMinW = widgetMap.get('weather')?.widget.minW || 260;
-    const monitorMinW = widgetMap.get('monitor')?.widget.minW || 300;
-    const stacked = contentW < weatherMinW + monitorMinW + gap + 32;
+      const weatherMinW = widgetMap.get('weather')?.widget.minW || 260;
+      const monitorMinW = widgetMap.get('monitor')?.widget.minW || 300;
+      const stacked = contentW < weatherMinW + monitorMinW + gap + 32;
 
-    const weatherW =
-      showW && !showM
-        ? Math.min(540, contentW)
-        : stacked
-          ? contentW
-          : Math.max(weatherMinW, Math.round(contentW * 0.44 - gap / 2));
-    const monitorW =
-      !showW && showM
-        ? Math.min(620, contentW)
-        : stacked
-          ? contentW
-          : Math.max(monitorMinW, contentW - weatherW - gap);
-    const searchW = Math.min(580, contentW);
-    const clockW = Math.min(340, contentW);
-    const hitokotoW = Math.min(620, contentW);
+      const weatherW =
+        showW && !showM
+          ? Math.min(540, contentW)
+          : stacked
+            ? contentW
+            : Math.max(weatherMinW, Math.round(contentW * 0.44 - gap / 2));
+      const monitorW =
+        !showW && showM
+          ? Math.min(620, contentW)
+          : stacked
+            ? contentW
+            : Math.max(monitorMinW, contentW - weatherW - gap);
+      const searchW = Math.min(580, contentW);
+      const clockW = Math.min(340, contentW);
+      const hitokotoW = Math.min(620, contentW);
 
-    const targetWidths: Record<string, number> = {
-      clock: clockW,
-      search: searchW,
-      weather: weatherW,
-      monitor: monitorW,
-      hitokoto: hitokotoW,
-      bookmarks: contentW,
-    };
+      const targetWidths: Record<string, number> = {
+        clock: clockW,
+        search: searchW,
+        weather: weatherW,
+        monitor: monitorW,
+        hitokoto: hitokotoW,
+        bookmarks: contentW,
+      };
 
-    for (const w of visibleWidgets) {
-      const tw = targetWidths[w.key] ?? Math.min(w.widget.defaultW || 420, contentW);
-      targetWidths[w.key] = Math.max(w.widget.minW || 220, Math.min(tw, W - EDGE_PAD * 2));
-      const el = document.getElementById(`item-${w.key}`);
-      if (el) {
-        el.style.width = `${targetWidths[w.key]}px`;
-        el.style.height = '';
-        delete el.dataset.customHeight;
+      const maxUsableW = Math.max(240, W - EDGE_PAD * 2);
+      for (const w of visibleWidgets) {
+        const tw = targetWidths[w.key] ?? Math.min(w.widget.defaultW || 420, contentW);
+        const minW = Math.min(w.widget.minW || 220, maxUsableW);
+        targetWidths[w.key] = Math.max(minW, Math.min(tw, maxUsableW));
+        const el = document.getElementById(`item-${w.key}`);
+        if (el) {
+          setStyleIfChanged(el, 'width', `${targetWidths[w.key]}px`);
+          setStyleIfChanged(el, 'height', '');
+          delete el.dataset.customHeight;
+        }
       }
-    }
 
-    const measureH = (id: string, fallbackH: number) => {
-      if (!isVis(id)) return 0;
-      const el = document.getElementById(`item-${id}`);
-      const h = el ? el.offsetHeight : 0;
-      return h > 0 ? h : fallbackH;
-    };
+      const measureH = (id: string, fallbackH: number) => {
+        if (!isVis(id)) return 0;
+        const el = document.getElementById(`item-${id}`);
+        const h = el ? el.offsetHeight : 0;
+        return h > 0 ? h : fallbackH;
+      };
 
-    const clockH = measureH('clock', 96);
-    const searchH = measureH('search', 52);
-    const weatherH = measureH('weather', 108);
-    const monitorH = measureH('monitor', 108);
-    const hitokotoH = measureH('hitokoto', 48);
-    const bookmarksH = measureH('bookmarks', 160);
+      const clockH = measureH('clock', 96);
+      const searchH = measureH('search', 52);
+      const weatherH = measureH('weather', 108);
+      const monitorH = measureH('monitor', 108);
+      const hitokotoH = measureH('hitokoto', 48);
+      const bookmarksH = measureH('bookmarks', 160);
 
-    const extraWidgets = visibleWidgets.filter(
-      (rw) => !['clock', 'search', 'weather', 'monitor', 'hitokoto', 'bookmarks'].includes(rw.key),
-    );
-    const extraHeights = extraWidgets.map((rw) => measureH(rw.key, 150));
-    const extraBlockH = extraHeights.reduce((acc, h, idx) => acc + h + (idx > 0 ? gap : 0), 0);
+      const extraWidgets = visibleWidgets.filter(
+        (rw) => !['clock', 'search', 'weather', 'monitor', 'hitokoto', 'bookmarks'].includes(rw.key),
+      );
+      const extraHeights = extraWidgets.map((rw) => measureH(rw.key, 150));
+      const extraBlockH = extraHeights.reduce((acc, h, idx) => acc + h + (idx > 0 ? gap : 0), 0);
 
-    const widgetsBlockH =
-      !showW && !showM
-        ? 0
-        : stacked
-          ? (showW ? weatherH : 0) + (showW && showM ? gap : 0) + (showM ? monitorH : 0)
-          : Math.max(showW ? weatherH : 0, showM ? monitorH : 0);
+      const widgetsBlockH =
+        !showW && !showM
+          ? 0
+          : stacked
+            ? (showW ? weatherH : 0) + (showW && showM ? gap : 0) + (showM ? monitorH : 0)
+            : Math.max(showW ? weatherH : 0, showM ? monitorH : 0);
 
-    const baseH =
-      (showClock ? clockH : 0) +
-      (showSearch ? (showClock ? 18 : 0) + searchH : 0) +
-      (widgetsBlockH > 0 ? (showClock || showSearch ? 24 : 0) + widgetsBlockH : 0) +
-      (showHitokoto ? (showClock || showSearch || widgetsBlockH > 0 ? 14 : 0) + hitokotoH : 0) +
-      (showBookmarks
-        ? (showClock || showSearch || widgetsBlockH > 0 || showHitokoto ? 16 : 0) + bookmarksH
-        : 0) +
-      (extraBlockH > 0 ? gap + extraBlockH : 0);
+      const baseH =
+        (showClock ? clockH : 0) +
+        (showSearch ? (showClock ? 18 : 0) + searchH : 0) +
+        (widgetsBlockH > 0 ? (showClock || showSearch ? 24 : 0) + widgetsBlockH : 0) +
+        (showHitokoto ? (showClock || showSearch || widgetsBlockH > 0 ? 14 : 0) + hitokotoH : 0) +
+        (showBookmarks
+          ? (showClock || showSearch || widgetsBlockH > 0 || showHitokoto ? 16 : 0) + bookmarksH
+          : 0) +
+        (extraBlockH > 0 ? gap + extraBlockH : 0);
 
-    const extra = Math.max(0, availH - baseH - FOOTER_CLEARANCE - 16);
-    const clockTop = !showBookmarks
-      ? Math.max(24, Math.min(Math.round(availH * 0.2), Math.round(24 + extra * 0.36)))
-      : Math.max(16, Math.min(64, Math.round(16 + extra * 0.22)));
+      const extra = Math.max(0, availH - baseH - FOOTER_CLEARANCE - 16);
+      const clockTop = !showBookmarks
+        ? Math.max(24, Math.min(Math.round(availH * 0.2), Math.round(24 + extra * 0.36)))
+        : Math.max(16, Math.min(64, Math.round(16 + extra * 0.22)));
 
-    let cursorY = clockTop;
-    const makeBox = (left: number, top: number, w: number, z: number): LayoutBox => ({
-      left,
-      cxRatio: (left + w / 2) / W,
-      canvasW: W,
-      top,
-      w,
-      z,
-    });
+      let cursorY = clockTop;
+      const makeBox = (left: number, top: number, w: number, z: number): LayoutBox => ({
+        left,
+        cxRatio: (left + w / 2) / W,
+        canvasW: W,
+        top,
+        w,
+        z,
+      });
 
-    const map: FreeLayoutMap = {};
+      const map: FreeLayoutMap = {};
 
-    if (showClock) {
-      map.clock = makeBox(Math.round((W - targetWidths.clock) / 2), cursorY, targetWidths.clock, 11);
-      cursorY += clockH + 18;
-    }
-
-    if (showSearch) {
-      map.search = makeBox(Math.round((W - targetWidths.search) / 2), cursorY, targetWidths.search, 15);
-      cursorY += searchH + Math.max(20, Math.min(40, Math.round(20 + extra * 0.12)));
-    }
-
-    if (showW || showM) {
-      const rowTop = cursorY;
-      if (showW) {
-        const wl = showW && !showM ? Math.round((W - targetWidths.weather) / 2) : leftEdge;
-        map.weather = makeBox(wl, rowTop, targetWidths.weather, 12);
+      if (showClock) {
+        map.clock = makeBox(Math.round((W - targetWidths.clock) / 2), cursorY, targetWidths.clock, 11);
+        cursorY += clockH + 18;
       }
-      if (showM) {
-        const ml =
-          !showW && showM
-            ? Math.round((W - targetWidths.monitor) / 2)
-            : stacked
-              ? leftEdge
-              : leftEdge + targetWidths.weather + gap;
-        const mt = stacked && showW ? rowTop + weatherH + gap : rowTop;
-        map.monitor = makeBox(ml, mt, targetWidths.monitor, 12);
+
+      if (showSearch) {
+        map.search = makeBox(Math.round((W - targetWidths.search) / 2), cursorY, targetWidths.search, 15);
+        cursorY += searchH + Math.max(20, Math.min(40, Math.round(20 + extra * 0.12)));
       }
-      cursorY = rowTop + widgetsBlockH + gap;
-    }
 
-    if (showHitokoto) {
-      map.hitokoto = makeBox(Math.round((W - targetWidths.hitokoto) / 2), cursorY, targetWidths.hitokoto, 12);
-      cursorY += hitokotoH + gap;
-    }
+      if (showW || showM) {
+        const rowTop = cursorY;
+        if (showW) {
+          const wl = showW && !showM ? Math.round((W - targetWidths.weather) / 2) : leftEdge;
+          map.weather = makeBox(wl, rowTop, targetWidths.weather, 12);
+        }
+        if (showM) {
+          const ml =
+            !showW && showM
+              ? Math.round((W - targetWidths.monitor) / 2)
+              : stacked
+                ? leftEdge
+                : leftEdge + targetWidths.weather + gap;
+          const mt = stacked && showW ? rowTop + weatherH + gap : rowTop;
+          map.monitor = makeBox(ml, mt, targetWidths.monitor, 12);
+        }
+        cursorY = rowTop + widgetsBlockH + gap;
+      }
 
-    if (showBookmarks) {
-      map.bookmarks = makeBox(leftEdge, cursorY, targetWidths.bookmarks, 13);
-      cursorY += bookmarksH + gap;
-    }
+      if (showHitokoto) {
+        map.hitokoto = makeBox(Math.round((W - targetWidths.hitokoto) / 2), cursorY, targetWidths.hitokoto, 12);
+        cursorY += hitokotoH + gap;
+      }
 
-    for (let i = 0; i < extraWidgets.length; i += 1) {
-      const rw = extraWidgets[i];
-      const w = targetWidths[rw.key];
-      const left = Math.round((W - w) / 2);
-      map[rw.key] = makeBox(left, cursorY, w, 12);
-      cursorY += extraHeights[i] + gap;
-    }
+      if (showBookmarks) {
+        map.bookmarks = makeBox(leftEdge, cursorY, targetWidths.bookmarks, 13);
+        cursorY += bookmarksH + gap;
+      }
 
-    return map;
-  }, [canvasRef, visibleWidgets, widgetMap]);
+      for (let i = 0; i < extraWidgets.length; i += 1) {
+        const rw = extraWidgets[i];
+        const w = targetWidths[rw.key];
+        const left = Math.round((W - w) / 2);
+        map[rw.key] = makeBox(left, cursorY, w, 12);
+        cursorY += extraHeights[i] + gap;
+      }
+
+      return map;
+    },
+    [canvasRef, visibleWidgets, widgetMap],
+  );
 
   const applyFreeLayout = useCallback(() => {
     if (isInteractingRef.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    if (window.innerWidth < 768) {
-      canvas.style.minHeight = '';
+    if (isMobileViewport()) {
+      if (canvas.style.minHeight !== '') canvas.style.minHeight = '';
       for (const rw of visibleWidgets) {
         const el = document.getElementById(`item-${rw.key}`);
         if (el) {
-          el.style.height = '';
+          setStyleIfChanged(el, 'left', '');
+          setStyleIfChanged(el, 'top', '');
+          setStyleIfChanged(el, 'width', '');
+          setStyleIfChanged(el, 'height', '');
+          if (!el.dataset.elevated) setStyleIfChanged(el, 'zIndex', '');
           delete el.dataset.customHeight;
         }
       }
@@ -405,40 +486,56 @@ export function useFreeLayout({
     }
 
     const W = Math.max(canvas.clientWidth || window.innerWidth, 320);
+    const usableW = Math.max(240, W - EDGE_PAD * 2);
 
-    let layoutMap = localLayoutRef.current;
-    if (!settings.hasCustomLayout || !layoutMap) {
-      layoutMap = computeDefaultLayout();
-      localLayoutRef.current = layoutMap;
+    const isCustom = Boolean(settings.hasCustomLayout && localLayoutRef.current);
+    let sourceMap: FreeLayoutMap;
+    if (!isCustom) {
+      sourceMap = computeDefaultLayout(W);
+      localLayoutRef.current = sourceMap;
     } else {
-      layoutMap = { ...layoutMap };
-      if (Object.values(layoutMap).some((b) => (b?.z || 0) > 30)) {
-        zCounterRef.current = normalizeLayoutZ(layoutMap);
+      sourceMap = { ...(localLayoutRef.current as FreeLayoutMap) };
+      if (Object.values(sourceMap).some((b) => (b?.z || 0) > 30)) {
+        zCounterRef.current = normalizeLayoutZ(sourceMap);
+        localLayoutRef.current = sourceMap;
       }
-      localLayoutRef.current = layoutMap;
+    }
+
+    // Build stage-relative blueprint coordinates so custom layouts stay centered, aligned,
+    // and lossless across wider (e.g. 2560px) and narrower (e.g. 900px) windows alike.
+    interface BlueprintItem {
+      rw: ResolvedWidget;
+      el: HTMLElement;
+      box: LayoutBox;
+      relLeft: number;
+      relRight: number;
+      origW: number;
+      minW: number;
     }
 
     let maxExistingBottom = 20;
     for (const rw of visibleWidgets) {
-      const existing = layoutMap[rw.key];
+      const existing = sourceMap[rw.key];
       const el = document.getElementById(`item-${rw.key}`);
       if (existing && el) {
-        maxExistingBottom = Math.max(maxExistingBottom, existing.top + (el.offsetHeight || 120) + ITEM_GAP);
+        maxExistingBottom = Math.max(
+          maxExistingBottom,
+          existing.top + (el.offsetHeight || 120) + ITEM_GAP,
+        );
       }
     }
 
-    const placed: PlacedRect[] = [];
-
+    const blueprint: BlueprintItem[] = [];
     for (const rw of visibleWidgets) {
       const id = rw.key;
       const el = document.getElementById(`item-${id}`);
       if (!el) continue;
 
-      let box = layoutMap[id];
+      let box = sourceMap[id];
       if (!box) {
         const w = Math.max(
-          rw.widget.minW || 240,
-          Math.min(rw.widget.defaultW || 420, Math.max(320, W - 64)),
+          Math.min(rw.widget.minW || 240, usableW),
+          Math.min(rw.widget.defaultW || 420, Math.max(320, W - 64), usableW),
         );
         const left = Math.round((W - w) / 2);
         box = {
@@ -449,62 +546,125 @@ export function useFreeLayout({
           w,
           z: 14,
         };
-        layoutMap[id] = box;
+        sourceMap[id] = box;
         maxExistingBottom += Math.max(120, el.offsetHeight || 120) + ITEM_GAP;
       }
 
-      const minW = Math.min(rw.widget.minW || 220, W - EDGE_PAD * 2);
-      const scaleFactor =
-        settings.hasCustomLayout && box.canvasW && W < box.canvasW
-          ? Math.max(0.68, W / box.canvasW)
-          : 1;
-      const targetW = Math.round(box.w * scaleFactor);
-      const clampedW = Math.max(minW, Math.min(targetW, W - EDGE_PAD * 2));
-      const ratioLeft =
-        typeof box.cxRatio === 'number' ? Math.round(box.cxRatio * W - clampedW / 2) : box.left;
-      const clampedLeft = Math.max(EDGE_PAD, Math.min(ratioLeft, W - clampedW - EDGE_PAD));
-      const clampedTop = Math.max(8, Math.round(box.top));
+      const savedCanvasW = box.canvasW && box.canvasW > 0 ? box.canvasW : W;
+      const savedW = Math.max(1, box.w);
+      const savedCenterX =
+        typeof box.cxRatio === 'number' && Number.isFinite(box.cxRatio)
+          ? box.cxRatio * savedCanvasW
+          : box.left + savedW / 2;
+      const relLeft = savedCenterX - savedCanvasW / 2 - savedW / 2;
+      const minW = Math.min(rw.widget.minW || 220, usableW);
 
-      // Apply custom height if set, otherwise restore natural auto height
-      el.style.width = `${clampedW}px`;
-      const minH = getMinH(id);
-      if (typeof box.h === 'number' && Number.isFinite(box.h) && box.h > 0) {
-        const clampedH = Math.max(minH, Math.min(1200, Math.round(box.h)));
-        el.style.height = `${clampedH}px`;
-        el.dataset.customHeight = 'true';
-      } else {
-        el.style.height = '';
-        delete el.dataset.customHeight;
-      }
-      const measuredH = el.offsetHeight || 60;
-
-      placed.push({
-        id,
+      blueprint.push({
+        rw,
         el,
-        left: clampedLeft,
-        top: clampedTop,
-        w: clampedW,
-        h: measuredH,
+        box,
+        relLeft,
+        relRight: relLeft + savedW,
+        origW: savedW,
         minW,
-        z: box.z || 10,
       });
     }
 
-    // Prevent any card overlaps across screen aspect ratios & async height changes
+    if (blueprint.length === 0) return;
+
+    let minRel = Infinity;
+    let maxRel = -Infinity;
+    for (const item of blueprint) {
+      minRel = Math.min(minRel, item.relLeft);
+      maxRel = Math.max(maxRel, item.relRight);
+    }
+    const stageW = Math.max(1, maxRel - minRel);
+    const fitsAtNativeScale = stageW <= usableW;
+
+    let stageShiftX = 0;
+    if (fitsAtNativeScale) {
+      const groupLeft = W / 2 + minRel;
+      const groupRight = W / 2 + maxRel;
+      if (groupLeft < EDGE_PAD) {
+        stageShiftX = EDGE_PAD - groupLeft;
+      } else if (groupRight > W - EDGE_PAD) {
+        stageShiftX = W - EDGE_PAD - groupRight;
+      }
+    }
+    const stageScale = fitsAtNativeScale ? 1 : usableW / stageW;
+
+    // Pass 1: Compute target widths/positions & write dimensions in one batch before measuring heights.
+    const prelim: { item: BlueprintItem; left: number; top: number; w: number }[] = [];
+    for (const item of blueprint) {
+      const { rw, el, box, relLeft, origW, minW } = item;
+      let clampedW: number;
+      let clampedLeft: number;
+
+      if (!isCustom) {
+        clampedW = Math.max(minW, Math.min(Math.round(origW), usableW));
+        clampedLeft = Math.max(EDGE_PAD, Math.min(Math.round(box.left), W - clampedW - EDGE_PAD));
+      } else if (fitsAtNativeScale) {
+        clampedW = Math.max(minW, Math.min(Math.round(origW), usableW));
+        const rawLeft = Math.round(W / 2 + relLeft + stageShiftX);
+        clampedLeft = Math.max(EDGE_PAD, Math.min(rawLeft, W - clampedW - EDGE_PAD));
+      } else {
+        const scaledLeft = EDGE_PAD + (relLeft - minRel) * stageScale;
+        const scaledW = origW * stageScale;
+        const scaledCx = scaledLeft + scaledW / 2;
+        clampedW = Math.max(minW, Math.min(usableW, Math.round(scaledW)));
+        clampedLeft = Math.max(
+          EDGE_PAD,
+          Math.min(Math.round(scaledCx - clampedW / 2), W - clampedW - EDGE_PAD),
+        );
+      }
+
+      const clampedTop = Math.max(8, Math.round(box.top));
+
+      setStyleIfChanged(el, 'width', `${clampedW}px`);
+      const minH = getMinH(rw.key);
+      if (typeof box.h === 'number' && Number.isFinite(box.h) && box.h > 0) {
+        const clampedH = Math.max(minH, Math.min(1200, Math.round(box.h)));
+        setStyleIfChanged(el, 'height', `${clampedH}px`);
+        el.dataset.customHeight = 'true';
+      } else {
+        setStyleIfChanged(el, 'height', '');
+        delete el.dataset.customHeight;
+      }
+
+      prelim.push({ item, left: clampedLeft, top: clampedTop, w: clampedW });
+    }
+
+    // Pass 2: Read measured DOM heights after all target widths have been applied.
+    const placed: PlacedRect[] = prelim.map(({ item, left, top, w }) => ({
+      id: item.rw.key,
+      el: item.el,
+      left,
+      top,
+      w,
+      h: item.el.offsetHeight || 60,
+      minW: item.minW,
+      z: item.box.z || 10,
+      origLeft: item.relLeft,
+      origRight: item.relRight,
+      origTop: item.box.top,
+      origW: item.origW,
+    }));
+
+    // Pass 3: Resolve any overlaps caused by narrow minW clamping or height growth.
     resolveOverlaps(placed, W);
 
+    // Pass 4: Commit final positions only when changed.
     let contentBottom = 0;
     for (const p of placed) {
-      p.el.style.left = `${Math.round(p.left)}px`;
-      p.el.style.top = `${Math.round(p.top)}px`;
-      p.el.style.width = `${Math.round(p.w)}px`;
+      setStyleIfChanged(p.el, 'left', `${Math.round(p.left)}px`);
+      setStyleIfChanged(p.el, 'top', `${Math.round(p.top)}px`);
+      setStyleIfChanged(p.el, 'width', `${Math.round(p.w)}px`);
       if (!p.el.dataset.elevated) {
-        p.el.style.zIndex = String(p.z);
+        setStyleIfChanged(p.el, 'zIndex', String(p.z));
       }
       contentBottom = Math.max(contentBottom, p.top + p.h);
     }
 
-    // Minimal clearance above footer — just enough to guarantee zero overlap
     const nextMinH = contentBottom > 0 ? Math.ceil(contentBottom + FOOTER_CLEARANCE) : 200;
     const nextMinHStr = `${nextMinH}px`;
     if (canvas.style.minHeight !== nextMinHStr) {
@@ -543,7 +703,6 @@ export function useFreeLayout({
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(schedule);
       ro.observe(canvas);
-      // Also observe every visible widget item so async content height changes never cause overlaps
       for (const key of visibleKeys) {
         const el = document.getElementById(`item-${key}`);
         if (el) ro.observe(el);
@@ -575,7 +734,7 @@ export function useFreeLayout({
   };
 
   const startDragItem = (id: LayoutItemId, e: React.PointerEvent<HTMLDivElement>) => {
-    if (!layoutEditing) return;
+    if (!layoutEditing || isMobileViewport()) return;
     const target = e.target as HTMLElement;
     if (target.closest('.resize-handle') || target.closest('.edit-chrome')) return;
     const el = document.getElementById(`item-${id}`);
@@ -588,8 +747,7 @@ export function useFreeLayout({
     setDraggingId(id);
 
     const W0 = canvas.clientWidth || window.innerWidth;
-    // Snapshot current DOM positions of ALL visible items so custom layout starts from exact rendered positions
-    const layoutMap: FreeLayoutMap = { ...(localLayoutRef.current || computeDefaultLayout()) };
+    const layoutMap: FreeLayoutMap = { ...(localLayoutRef.current || computeDefaultLayout(W0)) };
     for (const k of visibleKeys) {
       const ke = document.getElementById(`item-${k}`);
       if (!ke) continue;
@@ -639,7 +797,6 @@ export function useFreeLayout({
         };
       });
 
-    // Track active magnetic lock for hysteresis (prevents edge-threshold chatter)
     let lockedV: { targetLeft: number; guideX: number } | null = null;
     let lockedH: { targetTop: number; guideY: number } | null = null;
 
@@ -654,7 +811,6 @@ export function useFreeLayout({
       let sh: number | null = null;
 
       if (snap) {
-        // ---- Vertical axis snap (X position) with best-candidate + hysteresis ----
         const vCands: { targetLeft: number; guideX: number; dist: number }[] = [];
         const centerTarget = Math.round(W / 2 - itemW / 2);
         vCands.push({
@@ -693,7 +849,6 @@ export function useFreeLayout({
           }
         }
 
-        // ---- Horizontal axis snap (Y position) with best-candidate + hysteresis ----
         const hCands: { targetTop: number; guideY: number; dist: number }[] = [];
         for (const p of peers) {
           hCands.push(
@@ -770,7 +925,7 @@ export function useFreeLayout({
     e: React.PointerEvent<HTMLDivElement>,
     axis: ResizeAxis = 'e',
   ) => {
-    if (!layoutEditing) return;
+    if (!layoutEditing || isMobileViewport()) return;
     const el = document.getElementById(`item-${id}`);
     const canvas = canvasRef.current;
     if (!el || !canvas) return;
@@ -782,7 +937,7 @@ export function useFreeLayout({
     isInteractingRef.current = true;
 
     const W0 = canvas.clientWidth || window.innerWidth;
-    const layoutMap: FreeLayoutMap = { ...(localLayoutRef.current || computeDefaultLayout()) };
+    const layoutMap: FreeLayoutMap = { ...(localLayoutRef.current || computeDefaultLayout(W0)) };
     for (const k of visibleKeys) {
       const ke = document.getElementById(`item-${k}`);
       if (!ke) continue;

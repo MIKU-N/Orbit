@@ -48,6 +48,7 @@ import type {
   NetworkZone,
   PluginStateRecord,
   PublicConfig,
+  SiteConfig,
   SystemMetrics,
   UserSettings,
   WeatherPayload,
@@ -55,6 +56,65 @@ import type {
 
 const GUEST_THEME_KEY = 'orbit_guest_theme';
 const LAST_THEME_KEY = 'orbit_last_theme';
+const DEFAULT_SITE_NAME = 'Orbit · 星轨';
+const DEFAULT_SITE_LOGO = '/apple-touch-icon.png';
+const DEFAULT_SITE_FAVICON = '/favicon.png';
+
+function guessLogoMime(url: string): string {
+  const clean = url.split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.svg')) return 'image/svg+xml';
+  if (clean.endsWith('.ico')) return 'image/x-icon';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  return 'image/png';
+}
+
+function readInitialBootSiteMeta(): { name: string; logo: string } {
+  if (typeof document === 'undefined') {
+    return { name: DEFAULT_SITE_NAME, logo: DEFAULT_SITE_LOGO };
+  }
+  const title = document.title?.trim() || DEFAULT_SITE_NAME;
+  const appleLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+  const logo = appleLink?.getAttribute('href')?.trim() || DEFAULT_SITE_LOGO;
+  return { name: title, logo };
+}
+
+function applySiteBrandingToDOM(name: string, logo: string) {
+  if (typeof document === 'undefined') return;
+  const effectiveName = name.trim() || DEFAULT_SITE_NAME;
+  const customLogo = logo.trim();
+  const faviconHref = customLogo || DEFAULT_SITE_FAVICON;
+  const appleHref = customLogo || DEFAULT_SITE_LOGO;
+
+  if (document.title !== effectiveName) {
+    document.title = effectiveName;
+  }
+
+  let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!iconLink) {
+    iconLink = document.createElement('link');
+    iconLink.rel = 'icon';
+    document.head.appendChild(iconLink);
+  }
+  const nextType = guessLogoMime(faviconHref);
+  if (iconLink.getAttribute('href') !== faviconHref) {
+    iconLink.setAttribute('href', faviconHref);
+  }
+  if (iconLink.getAttribute('type') !== nextType) {
+    iconLink.setAttribute('type', nextType);
+  }
+
+  let appleLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+  if (!appleLink) {
+    appleLink = document.createElement('link');
+    appleLink.rel = 'apple-touch-icon';
+    document.head.appendChild(appleLink);
+  }
+  if (appleLink.getAttribute('href') !== appleHref) {
+    appleLink.setAttribute('href', appleHref);
+  }
+}
 
 const DEFAULT_SETTINGS: UserSettings = {
   glassTheme: 'dark',
@@ -128,6 +188,11 @@ const DEFAULT_SETTINGS: UserSettings = {
     links: [],
     showPoweredBy: true,
     glassBg: false,
+  },
+  siteConfig: {
+    name: '',
+    logo: '',
+    showInTopBar: false,
   },
   visibleItems: {
     clock: true,
@@ -233,6 +298,11 @@ function mergeUserSettings(raw?: Partial<UserSettings> | Partial<PublicConfig>):
       ...(s.footer || {}),
       links: Array.isArray(s.footer?.links) ? s.footer.links : DEFAULT_SETTINGS.footer.links,
     },
+    siteConfig: {
+      name: typeof s.siteConfig?.name === 'string' ? s.siteConfig.name : '',
+      logo: typeof s.siteConfig?.logo === 'string' ? s.siteConfig.logo : '',
+      showInTopBar: Boolean(s.siteConfig?.showInTopBar),
+    },
     visibleItems: {
       ...DEFAULT_SETTINGS.visibleItems,
       ...(s.visibleItems || {}),
@@ -271,6 +341,7 @@ const MAX_NOTIFICATIONS = 3;
 export function App() {
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [splashState, setSplashState] = useState<'visible' | 'leaving' | 'gone'>('visible');
+  const [bootSiteMeta] = useState(() => readInitialBootSiteMeta());
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [publicCfg, setPublicCfg] = useState<PublicConfig | null>(null);
   const [backendPlugins, setBackendPlugins] = useState<PluginStateRecord[]>([]);
@@ -442,7 +513,44 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workspaceReady, animationsEnabled]);
 
-  const appVersion = auth?.version || publicCfg?.version || '0.2.2';
+  const appVersion = auth?.version || publicCfg?.version || '0.2.3';
+
+  const siteConfig: SiteConfig = useMemo(() => {
+    const serverCfg = auth?.site_config || publicCfg?.siteConfig;
+    if (isAdmin) {
+      const own = settings.siteConfig;
+      return {
+        name: own?.name?.trim() || serverCfg?.name?.trim() || '',
+        logo: own?.logo?.trim() || serverCfg?.logo?.trim() || '',
+        showInTopBar: Boolean(own?.showInTopBar),
+      };
+    }
+    return {
+      name: serverCfg?.name?.trim() || settings.siteConfig?.name?.trim() || '',
+      logo: serverCfg?.logo?.trim() || settings.siteConfig?.logo?.trim() || '',
+      showInTopBar: Boolean(serverCfg?.showInTopBar ?? settings.siteConfig?.showInTopBar),
+    };
+  }, [auth?.site_config, isAdmin, publicCfg?.siteConfig, settings.siteConfig]);
+
+  const effectiveSiteName = siteConfig.name || DEFAULT_SITE_NAME;
+  const effectiveSiteLogo = siteConfig.logo || DEFAULT_SITE_LOGO;
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    applySiteBrandingToDOM(siteConfig.name, siteConfig.logo);
+  }, [workspaceReady, siteConfig.name, siteConfig.logo]);
+
+  useEffect(() => {
+    if (!layoutEditing) return;
+    const mq = window.matchMedia?.('(max-width: 767px)');
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setLayoutEditing(false);
+    };
+    if (mq.matches) setLayoutEditing(false);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [layoutEditing]);
 
   const clearNotifTimer = useCallback((id: string) => {
     const t = notifTimersRef.current.get(id);
@@ -1068,9 +1176,16 @@ export function App() {
       if (!isAuthenticated) return;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void api.putSettings(next).catch((e) => {
-          showToast((e as Error).message || '保存设置失败', true);
-        });
+        void api
+          .putSettings(next)
+          .then((res) => {
+            if (res.site_config) {
+              setAuth((prev) => (prev ? { ...prev, site_config: res.site_config } : prev));
+            }
+          })
+          .catch((e) => {
+            showToast((e as Error).message || '保存设置失败', true);
+          });
       }, 450);
     },
     [isAuthenticated, showToast],
@@ -1642,6 +1757,9 @@ export function App() {
     cycleZone,
     limits: auth?.limits || { lan_mb: 0, ts_mb: 2048, wan_mb: 100 },
     publicConfig: publicCfg,
+    siteConfig,
+    effectiveSiteName,
+    effectiveSiteLogo,
 
     settings,
     cdnBase,
@@ -1862,11 +1980,13 @@ export function App() {
   const renderBootSplash = (state: 'visible' | 'leaving') => {
     const bootTheme = workspaceReady ? resolvedTheme : readLastBootTheme();
     const isLight = bootTheme === 'light';
+    const splashName = workspaceReady ? effectiveSiteName : bootSiteMeta.name;
+    const splashLogo = workspaceReady ? effectiveSiteLogo : bootSiteMeta.logo;
     return (
       <div
         className="orbit-boot-splash"
         data-state={state}
-        aria-label="正在加载 Orbit"
+        aria-label={`正在加载 ${splashName}`}
         style={{
           background: isLight
             ? 'radial-gradient(circle at 50% 38%, rgba(99, 102, 241, 0.14), transparent 58%), #eef2ff'
@@ -1890,12 +2010,12 @@ export function App() {
             }}
           />
           <img
-            src="/apple-touch-icon.png"
-            alt="Orbit"
-            className="w-[38px] h-[38px] rounded-[12px] shadow-lg select-none"
+            src={splashLogo}
+            alt={splashName}
+            className="w-[38px] h-[38px] rounded-[12px] object-cover shadow-lg select-none"
           />
         </div>
-        <div className="text-[13px] font-semibold tracking-wider opacity-90">Orbit · 星轨</div>
+        <div className="text-[13px] font-semibold tracking-wider opacity-90">{splashName}</div>
         <div
           className="w-32 h-[3px] rounded-full overflow-hidden"
           style={{ background: 'rgba(148, 163, 184, 0.2)' }}
@@ -1921,6 +2041,8 @@ export function App() {
         <AuthScreen
           initialized={auth.initialized}
           initialShareCode={initialShareCode}
+          siteName={effectiveSiteName}
+          siteLogo={effectiveSiteLogo}
           theme={resolvedTheme}
           onToggleTheme={toggleDayNight}
           onAuthenticated={loadWorkspace}
@@ -2214,6 +2336,8 @@ export function App() {
             modal
             open={authModalOpen}
             initialized={auth.initialized}
+            siteName={effectiveSiteName}
+            siteLogo={effectiveSiteLogo}
             notice={authNotice}
             theme={resolvedTheme}
             onToggleTheme={toggleDayNight}

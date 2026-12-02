@@ -1165,3 +1165,99 @@ func TestBuiltinFontLocalCacheAndDefaultSearchEngine(t *testing.T) {
 		t.Fatalf("unexpected plugin sdk js response: %d ct=%s", sdkJSRec.Code, sdkJSRec.Header().Get("Content-Type"))
 	}
 }
+
+func TestCustomSiteBranding(t *testing.T) {
+	_, h := newTestKernel(t, 10)
+
+	// Setup admin
+	rr := doJSONReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup got %d: %s", rr.Code, rr.Body.String())
+	}
+	adminCookies := rr.Result().Cookies()
+
+	// Save custom site name & logo, with allowGuest=false to confirm branding still reaches login screen
+	rr = doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"settings": map[string]any{
+			"allowGuest": false,
+			"siteConfig": map[string]any{
+				"name":         "我的星际导航",
+				"logo":         "/api/icons/custom/u1_brand.svg",
+				"showInTopBar": true,
+			},
+		},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("put settings got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	// Verify /api/auth/status exposes site_config for unauthenticated visitors
+	rr = doJSONReq(t, h, http.MethodGet, "/api/auth/status", nil, nil, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("auth status got %d", rr.Code)
+	}
+	var stRes struct {
+		SiteConfig struct {
+			Name         string `json:"name"`
+			Logo         string `json:"logo"`
+			ShowInTopBar bool   `json:"showInTopBar"`
+		} `json:"site_config"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &stRes)
+	if stRes.SiteConfig.Name != "我的星际导航" || stRes.SiteConfig.Logo != "/api/icons/custom/u1_brand.svg" || !stRes.SiteConfig.ShowInTopBar {
+		t.Fatalf("unexpected auth status site_config: %+v", stRes.SiteConfig)
+	}
+
+	// Verify /api/public/config exposes siteConfig even when allowGuest=false
+	rr = doJSONReq(t, h, http.MethodGet, "/api/public/config", nil, nil, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("public config got %d", rr.Code)
+	}
+	var pubRes struct {
+		AllowGuest bool `json:"allowGuest"`
+		SiteConfig struct {
+			Name string `json:"name"`
+			Logo string `json:"logo"`
+		} `json:"siteConfig"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &pubRes)
+	if pubRes.AllowGuest || pubRes.SiteConfig.Name != "我的星际导航" || pubRes.SiteConfig.Logo != "/api/icons/custom/u1_brand.svg" {
+		t.Fatalf("unexpected public config branding: %+v", pubRes)
+	}
+
+	// Verify GET / injects title, SVG favicon & apple-touch-icon into index.html
+	reqHTML := httptest.NewRequest(http.MethodGet, "/", nil)
+	recHTML := httptest.NewRecorder()
+	h.ServeHTTP(recHTML, reqHTML)
+	body := recHTML.Body.String()
+	if recHTML.Code != http.StatusOK {
+		t.Fatalf("GET / got %d", recHTML.Code)
+	}
+	if !strings.Contains(body, "<title>我的星际导航</title>") {
+		t.Fatalf("expected custom title in index.html, got: %s", body[:min(400, len(body))])
+	}
+	if !strings.Contains(body, `type="image/svg+xml" href="/api/icons/custom/u1_brand.svg"`) {
+		t.Fatalf("expected custom svg favicon in index.html")
+	}
+
+	// Verify unsafe javascript: logo URL is stripped
+	rr = doJSONReq(t, h, http.MethodPut, "/api/settings", map[string]any{
+		"settings": map[string]any{
+			"siteConfig": map[string]any{
+				"name": "SafeSite",
+				"logo": "javascript:alert(1)",
+			},
+		},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("put unsafe logo got %d", rr.Code)
+	}
+	rr = doJSONReq(t, h, http.MethodGet, "/api/auth/status", nil, nil, "", "")
+	_ = json.Unmarshal(rr.Body.Bytes(), &stRes)
+	if stRes.SiteConfig.Logo != "" || stRes.SiteConfig.Name != "SafeSite" {
+		t.Fatalf("expected unsafe logo stripped, got %+v", stRes.SiteConfig)
+	}
+}

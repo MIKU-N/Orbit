@@ -9,6 +9,8 @@ import {
   EyeOff,
   FileUp,
   FolderOpen,
+  Globe,
+  Image as ImageIcon,
   Info,
   LayoutGrid,
   Loader2,
@@ -73,6 +75,7 @@ interface SearchableSettingItem {
 }
 
 const STATIC_SEARCH_ITEMS: SearchableSettingItem[] = [
+  { id: 's-site-brand', tab: 'appearance', sectionId: 'sec-site-brand', title: '网站名称与 Logo', desc: '自定义站点名称、浏览器标题、Logo 与 Favicon 图标', keywords: '网站 站点 名称 标题 logo 图标 favicon 品牌 顶部栏 site title brand' },
   { id: 's-theme', tab: 'appearance', sectionId: 'sec-glass', title: '日夜模式、玻璃质感与全局动画', desc: '夜间、白天、跟随系统、模糊、透明度、圆角、全局动画开关', keywords: '夜间 白天 暗色 浅色 主题 玻璃 模糊 透明 圆角 动画 动效 radius blur animation' },
   { id: 's-font', tab: 'appearance', sectionId: 'sec-font', title: '全局字体', desc: '系统原生字体、内置字体与本地/外链导入', keywords: '字体 font 系统 思源黑体 ubuntu mono oppo sans mi sans woff2 ttf' },
   { id: 's-cdn', tab: 'appearance', sectionId: 'sec-cdn', title: '资源加载与外部 CDN', desc: '默认纯本地加载，可选 jsDelivr / 国内镜像 / 自定义 CDN', keywords: 'cdn 本地 资源 镜像 jsdelivr fastly zstatic jsdmirror 离线 加速' },
@@ -150,6 +153,10 @@ export function SettingsModal() {
 
   const [customWpUrl, setCustomWpUrl] = useState(settings.wallpaperCustom || '');
   const [customCdnUrl, setCustomCdnUrl] = useState(settings.resourceCdn?.customUrl || '');
+  const [siteLogoUrlDraft, setSiteLogoUrlDraft] = useState(settings.siteConfig?.logo || '');
+  const [uploadingSiteLogo, setUploadingSiteLogo] = useState(false);
+  const [siteLogoPreviewErr, setSiteLogoPreviewErr] = useState(false);
+  const siteLogoInputRef = useRef<HTMLInputElement>(null);
   const [uploadingFont, setUploadingFont] = useState(false);
   const [extFontName, setExtFontName] = useState('');
   const [extFontUrl, setExtFontUrl] = useState('');
@@ -205,9 +212,17 @@ export function SettingsModal() {
     setConfirmRotate(false);
     setCustomWpUrl(settings.wallpaperCustom || '');
     setCustomCdnUrl(settings.resourceCdn?.customUrl || '');
+    setSiteLogoUrlDraft(settings.siteConfig?.logo || '');
+    setSiteLogoPreviewErr(false);
     setLinkModalOpen(false);
     setEditingLinkIdx(null);
-  }, [open, settingsInitialTab, settings.wallpaperCustom, settings.resourceCdn?.customUrl]);
+  }, [
+    open,
+    settingsInitialTab,
+    settings.wallpaperCustom,
+    settings.resourceCdn?.customUrl,
+    settings.siteConfig?.logo,
+  ]);
 
   useEffect(() => {
     if (!TABS.some((t) => t.id === tab)) {
@@ -227,7 +242,9 @@ export function SettingsModal() {
 
   const activeSearchItems = useMemo(() => {
     const tabSet = new Set(TABS.map((t) => t.id));
-    const filtered = STATIC_SEARCH_ITEMS.filter((item) => tabSet.has(item.tab));
+    const filtered = STATIC_SEARCH_ITEMS.filter(
+      (item) => tabSet.has(item.tab) && !(item.id === 's-site-brand' && user?.role !== 'admin'),
+    );
     const staticTabs = new Set(STATIC_SEARCH_ITEMS.map((i) => i.tab));
     for (const st of visiblePluginTabs) {
       if (!staticTabs.has(st.tabId)) {
@@ -242,7 +259,7 @@ export function SettingsModal() {
       }
     }
     return filtered;
-  }, [TABS, visiblePluginTabs]);
+  }, [TABS, user?.role, visiblePluginTabs]);
 
   const searchHits = useMemo(() => {
     const q = settingQuery.trim().toLowerCase();
@@ -259,6 +276,7 @@ export function SettingsModal() {
   if (!user) return null;
 
   const fc = settings.footer;
+  const sc = settings.siteConfig || { name: '', logo: '', showInTopBar: false };
   const fontCfg = settings.fontConfig || { activeId: 'system', customFonts: [] };
   const resourceCdn: ResourceCdnConfig = settings.resourceCdn || DEFAULT_RESOURCE_CDN;
   const activeCdnBase = resolveCdnBase(resourceCdn);
@@ -320,6 +338,46 @@ export function SettingsModal() {
 
   const updateFooter = (patch: Partial<UserSettings['footer']>) => {
     onUpdateSettings({ footer: { ...fc, ...patch } });
+  };
+
+  const updateSiteConfig = (patch: Partial<NonNullable<UserSettings['siteConfig']>>) => {
+    onUpdateSettings({ siteConfig: { ...sc, ...patch } });
+  };
+
+  const handleUploadSiteLogo = async (file: File) => {
+    setUploadingSiteLogo(true);
+    try {
+      const res = await api.uploadIcon(file);
+      setSiteLogoUrlDraft(res.url);
+      setSiteLogoPreviewErr(false);
+      updateSiteConfig({ logo: res.url });
+      onToast('已上传并应用站点 Logo');
+    } catch (e) {
+      onToast((e as Error).message || '上传站点 Logo 失败', true);
+    } finally {
+      setUploadingSiteLogo(false);
+    }
+  };
+
+  const handleApplySiteLogoUrl = () => {
+    const raw = siteLogoUrlDraft.trim();
+    if (!raw) {
+      setSiteLogoPreviewErr(false);
+      updateSiteConfig({ logo: '' });
+      onToast('已恢复默认站点 Logo');
+      return;
+    }
+    if (
+      !raw.startsWith('http://') &&
+      !raw.startsWith('https://') &&
+      !(raw.startsWith('/') && !raw.startsWith('//'))
+    ) {
+      onToast('请输入有效的 http(s):// 或站内 / 开头图片地址', true);
+      return;
+    }
+    setSiteLogoPreviewErr(false);
+    updateSiteConfig({ logo: raw });
+    onToast('已更新站点 Logo');
   };
 
   const openAddFooterLinkModal = () => {
@@ -726,6 +784,164 @@ export function SettingsModal() {
           <div ref={contentScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             {tab === 'appearance' && (
               <>
+                {user.role === 'admin' && (
+                  <section
+                    data-section="sec-site-brand"
+                    style={{
+                      ...sectionHighlightStyle('sec-site-brand'),
+                      borderColor: 'var(--glass-border)',
+                    }}
+                    className="space-y-3 pb-4 border-b"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-medium text-sm inline-flex items-center gap-1.5">
+                        <Globe className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
+                        <span>网站名称与 Logo</span>
+                      </span>
+                      {(sc.name || sc.logo || sc.showInTopBar) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSiteLogoUrlDraft('');
+                            setSiteLogoPreviewErr(false);
+                            onUpdateSettings({
+                              siteConfig: { name: '', logo: '', showInTopBar: false },
+                            });
+                            onToast('已恢复默认网站名称与 Logo');
+                          }}
+                          className="px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer orbit-hover"
+                          style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>恢复默认</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      className="p-3 rounded-xl space-y-3"
+                      style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+                    >
+                      <div className="flex items-center gap-3 flex-wrap sm:flex-nowrap">
+                        <input
+                          ref={siteLogoInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon,image/svg+xml,.ico,.svg"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleUploadSiteLogo(f);
+                            e.target.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={uploadingSiteLogo}
+                          onClick={() => siteLogoInputRef.current?.click()}
+                          className="relative group w-14 h-14 rounded-2xl overflow-hidden shrink-0 flex items-center justify-center cursor-pointer shadow-md"
+                          style={{ background: 'var(--code-bg)', border: '1px solid var(--glass-border)' }}
+                          title="点击上传自定义网站 Logo"
+                        >
+                          <img
+                            src={
+                              !siteLogoPreviewErr && host.effectiveSiteLogo
+                                ? host.effectiveSiteLogo
+                                : '/apple-touch-icon.png'
+                            }
+                            alt={host.effectiveSiteName}
+                            onError={() => setSiteLogoPreviewErr(true)}
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
+                            {uploadingSiteLogo ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Camera className="w-4 h-4" />
+                            )}
+                          </span>
+                        </button>
+
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div className="space-y-1">
+                            <span className="block" style={{ color: 'var(--ink-muted)' }}>
+                              网站名称（浏览器标签标题 / 登录页 / 加载页）
+                            </span>
+                            <input
+                              type="text"
+                              maxLength={64}
+                              value={sc.name}
+                              onChange={(e) => updateSiteConfig({ name: e.target.value })}
+                              placeholder="Orbit · 星轨"
+                              className="w-full h-8 px-2.5 rounded-lg focus:outline-none"
+                              style={inputStyle}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                        <input
+                          type="text"
+                          value={siteLogoUrlDraft}
+                          onChange={(e) => setSiteLogoUrlDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleApplySiteLogoUrl();
+                          }}
+                          placeholder="自定义 Logo 图片地址（支持本地上传或 https://...）"
+                          className="flex-1 min-w-[180px] h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+                          style={inputStyle}
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleApplySiteLogoUrl}
+                            className="h-8 px-3 rounded-lg font-medium cursor-pointer orbit-hover"
+                            style={{ background: 'var(--pill-hover)' }}
+                          >
+                            应用
+                          </button>
+                          <button
+                            type="button"
+                            disabled={uploadingSiteLogo}
+                            onClick={() => siteLogoInputRef.current?.click()}
+                            className="h-8 px-3 rounded-lg text-white font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            style={{ background: 'var(--brand-solid)' }}
+                          >
+                            {uploadingSiteLogo ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <ImageIcon className="w-3.5 h-3.5" />
+                            )}
+                            <span>上传 Logo</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <label
+                        className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 cursor-pointer"
+                        style={{ background: 'var(--code-bg)' }}
+                      >
+                        <div>
+                          <div className="font-medium">顶部栏显示站点 Logo 与名称</div>
+                          <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                            开启后在桌面左上角以毛玻璃胶囊展示自定义网站标识
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(sc.showInTopBar)}
+                          onChange={(e) => updateSiteConfig({ showInTopBar: e.target.checked })}
+                          className="w-4 h-4 accent-indigo-500 shrink-0"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
+                      支持 PNG / JPG / WebP / GIF / ICO / SVG（≤ 2 MB），保存后实时同步至浏览器标签标题、Favicon、启动加载页与登录界面。
+                    </div>
+                  </section>
+                )}
+
                 <section data-section="sec-glass" style={sectionHighlightStyle('sec-glass')} className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-sm">日夜主题与玻璃质感</span>

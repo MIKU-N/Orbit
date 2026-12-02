@@ -43,9 +43,17 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
     user,
     resolvedTheme,
     toggleDayNight,
+    siteConfig,
+    effectiveSiteName,
+    effectiveSiteLogo,
   } = host;
 
   const [addCardOpen, setAddCardOpen] = useState(false);
+  const [brandLogoErr, setBrandLogoErr] = useState(false);
+
+  useEffect(() => {
+    setBrandLogoErr(false);
+  }, [effectiveSiteLogo]);
 
   useEffect(() => {
     if (!layoutEditing) {
@@ -96,20 +104,35 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
 
   return (
     <>
-      <header id="topBar" className="relative z-30 w-full px-4 sm:px-6 pt-3.5 flex items-center justify-between">
-        {isGuest ? (
-          <div className="h-9" aria-hidden="true" />
-        ) : (
-          <button
-            id="zoneTrigger"
-            type="button"
-            onClick={onToggleZonePanel}
-            className="glass rounded-full h-9 w-9 flex items-center justify-center relative hover:border-[var(--glass-border-hover)] cursor-pointer transition-transform active:scale-95"
-            title={`网络：${zoneMeta.label}`}
-          >
-            {zoneMeta.icon}
-          </button>
-        )}
+      <header id="topBar" className="relative z-30 w-full px-4 sm:px-6 pt-3.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {!isGuest && (
+            <button
+              id="zoneTrigger"
+              type="button"
+              onClick={onToggleZonePanel}
+              className="glass rounded-full h-9 w-9 flex items-center justify-center relative shrink-0 hover:border-[var(--glass-border-hover)] cursor-pointer transition-transform active:scale-95"
+              title={`网络：${zoneMeta.label}`}
+            >
+              {zoneMeta.icon}
+            </button>
+          )}
+          {siteConfig.showInTopBar && (
+            <div
+              className="glass rounded-full h-9 pl-2 pr-3 flex items-center gap-2 min-w-0 max-w-[190px] sm:max-w-[260px]"
+              title={effectiveSiteName}
+            >
+              <img
+                src={brandLogoErr ? '/apple-touch-icon.png' : effectiveSiteLogo}
+                alt={effectiveSiteName}
+                onError={() => setBrandLogoErr(true)}
+                className="w-5 h-5 rounded-md object-cover shrink-0 select-none"
+              />
+              <span className="text-xs font-semibold truncate leading-none">{effectiveSiteName}</span>
+            </div>
+          )}
+          {isGuest && !siteConfig.showInTopBar && <div className="h-9" aria-hidden="true" />}
+        </div>
 
         <div className="flex items-center gap-2">
           <button

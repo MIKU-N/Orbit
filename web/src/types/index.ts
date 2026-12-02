@@ -136,6 +136,12 @@ export interface FooterConfig {
   glassBg: boolean;
 }
 
+export interface SiteConfig {
+  name: string;
+  logo: string;
+  showInTopBar?: boolean;
+}
+
 export interface ShareScopes {
   bookmarks: boolean;
   clips: boolean;
@@ -176,6 +182,7 @@ export interface UserSettings {
   hitokotoConfig: HitokotoConfig;
   monitorConfig: MonitorConfig;
   footer: FooterConfig;
+  siteConfig?: SiteConfig;
   visibleItems: Record<string, boolean>;
   cardlessItems?: Record<string, boolean>;
   hasCustomLayout: boolean;
@@ -216,6 +223,7 @@ export interface PublicConfig {
   weatherLabel?: string;
   hitokotoConfig?: HitokotoConfig;
   footer?: FooterConfig;
+  siteConfig?: SiteConfig;
   cardlessItems?: Record<string, boolean>;
   plugins?: PluginStateRecord[];
 }
@@ -238,6 +246,7 @@ export interface AuthStatus {
   user: User | null;
   detected_zone: NetworkZone;
   client_ip: string;
+  site_config?: SiteConfig;
   limits: {
     lan_mb: number;
     ts_mb: number;

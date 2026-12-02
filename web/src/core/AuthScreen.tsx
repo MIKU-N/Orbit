@@ -9,6 +9,8 @@ import type { PublicShareMeta } from '../types';
 interface AuthScreenProps {
   initialized: boolean;
   initialShareCode?: string;
+  siteName?: string;
+  siteLogo?: string;
   modal?: boolean;
   open?: boolean;
   notice?: string | null;
@@ -22,6 +24,8 @@ interface AuthScreenProps {
 export function AuthScreen({
   initialized,
   initialShareCode,
+  siteName,
+  siteLogo,
   modal = false,
   open = true,
   notice,
@@ -34,6 +38,14 @@ export function AuthScreen({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+
+  const effectiveTitle = siteName?.trim() || 'Orbit · 星轨';
+  const effectiveLogo = !logoError && siteLogo?.trim() ? siteLogo.trim() : '/apple-touch-icon.png';
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [siteLogo]);
 
   const [pickupCode, setPickupCode] = useState(initialShareCode || '');
   const [shareMeta, setShareMeta] = useState<PublicShareMeta | null>(null);
@@ -133,11 +145,12 @@ export function AuthScreen({
 
       <div className="text-center space-y-1.5">
         <img
-          src="/apple-touch-icon.png"
-          alt="Orbit · 星轨"
-          className="w-12 h-12 mx-auto rounded-2xl shadow-lg select-none"
+          src={effectiveLogo}
+          alt={effectiveTitle}
+          onError={() => setLogoError(true)}
+          className="w-12 h-12 mx-auto rounded-2xl object-cover shadow-lg select-none"
         />
-        <h1 className="text-base font-semibold tracking-tight">Orbit · 星轨</h1>
+        <h1 className="text-base font-semibold tracking-tight">{effectiveTitle}</h1>
         <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
           {!initialized ? '创建管理员账号' : '登录工作台'}
         </p>

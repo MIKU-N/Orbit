@@ -184,14 +184,14 @@ export function WeatherWidget({
       onClick={() => {
         if (!layoutEditing && !readOnly) onOpenSettings();
       }}
-      cardClassName={`rounded-2xl p-4 min-h-[108px] flex flex-col justify-center ${
+      cardClassName={`@container rounded-2xl p-4 min-h-[108px] flex flex-col justify-center ${
         readOnly ? 'cursor-default' : 'cursor-pointer'
       }`}
-      plainClassName={`px-2 py-2 flex flex-col justify-center ${
+      plainClassName={`@container px-2 py-2 flex flex-col justify-center ${
         readOnly ? 'cursor-default' : 'cursor-pointer'
       }`}
     >
-      <div className="flex items-center justify-between gap-2.5 flex-nowrap">
+      <div className="flex items-center justify-between gap-2.5 flex-wrap @[320px]:flex-nowrap">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center weather-float shrink-0 ${

@@ -3,12 +3,15 @@ package monitor
 import (
 	"bufio"
 	"context"
+	"fmt"
+	"io"
 	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -496,55 +499,325 @@ var allowedFS = map[string]bool{
 	"ext4": true, "ext3": true, "ext2": true, "xfs": true, "btrfs": true,
 	"zfs": true, "f2fs": true, "vfat": true, "exfat": true, "ntfs": true,
 	"ntfs3": true, "fuseblk": true, "apfs": true, "overlay": true,
+	"nfs": true, "nfs4": true, "cifs": true, "smb3": true,
+	"fuse.mergerfs": true, "fuse.shfs": true,
+}
+
+type mountEntry struct {
+	devID     string // "major:minor" from /proc/self/mountinfo
+	mountRoot string // root path within the filesystem
+	mount     string // mount target path
+	fs        string // filesystem type
+	dev       string // mount source device
+}
+
+type fsStats struct {
+	fsid   string
+	hasID  bool
+	bsize  uint64
+	blocks uint64
+	bfree  uint64
+	bavail uint64
+	files  uint64
+	ffree  uint64
+	total  uint64
+	used   uint64
+}
+
+func readFSStats(path string) (fsStats, bool) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return fsStats{}, false
+	}
+	bsize := uint64(st.Bsize)
+	total := st.Blocks * bsize
+	avail := st.Bavail * bsize
+	var used uint64
+	if total > avail {
+		used = total - avail
+	}
+	fsid := fmt.Sprintf("%v", st.Fsid)
+	hasID := fsid != "" && fsid != "{[0 0]}" && fsid != "{[]}"
+	return fsStats{
+		fsid:   fsid,
+		hasID:  hasID,
+		bsize:  bsize,
+		blocks: st.Blocks,
+		bfree:  st.Bfree,
+		bavail: st.Bavail,
+		files:  st.Files,
+		ffree:  st.Ffree,
+		total:  total,
+		used:   used,
+	}, true
+}
+
+func unescapeMountField(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	replacer := strings.NewReplacer(
+		`\040`, " ",
+		`\011`, "\t",
+		`\012`, "\n",
+		`\134`, `\`,
+	)
+	return replacer.Replace(s)
+}
+
+func parseMountInfo(r io.Reader) []mountEntry {
+	var out []mountEntry
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		sepIdx := strings.Index(line, " - ")
+		if sepIdx < 0 {
+			continue
+		}
+		left := strings.Fields(line[:sepIdx])
+		right := strings.Fields(line[sepIdx+3:])
+		if len(left) < 5 || len(right) < 2 {
+			continue
+		}
+		out = append(out, mountEntry{
+			devID:     left[2],
+			mountRoot: unescapeMountField(left[3]),
+			mount:     unescapeMountField(left[4]),
+			fs:        right[0],
+			dev:       unescapeMountField(right[1]),
+		})
+	}
+	return out
+}
+
+func parseProcMounts(r io.Reader) []mountEntry {
+	var out []mountEntry
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		out = append(out, mountEntry{
+			dev:   unescapeMountField(fields[0]),
+			mount: unescapeMountField(fields[1]),
+			fs:    fields[2],
+		})
+	}
+	return out
+}
+
+func isIgnoredMountPath(mount string) bool {
+	if mount == "/" {
+		return false
+	}
+	for _, pfx := range []string{
+		"/boot", "/snap", "/var/lib/docker", "/var/lib/containerd", "/var/lib/kubelet",
+		"/run", "/sys", "/proc", "/dev",
+	} {
+		if mount == pfx || strings.HasPrefix(mount, pfx+"/") {
+			return true
+		}
+	}
+	switch mount {
+	case "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/etc/os-release", "/usr/lib/os-release", "/etc/localtime":
+		return true
+	}
+	return false
+}
+
+func absDiffUint64(a, b uint64) uint64 {
+	if a >= b {
+		return a - b
+	}
+	return b - a
+}
+
+type diskCandidate struct {
+	entry   mountEntry
+	stats   fsStats
+	realDev string
+}
+
+func mountPriority(e mountEntry) int {
+	score := 0
+	if e.mount == "/" {
+		score += 10000
+	}
+	if e.mountRoot == "/" {
+		score += 500
+	}
+	if e.fs != "overlay" {
+		score += 200
+	}
+	// Prefer explicit user data/storage mounts over internal container paths if both are bind mounts.
+	if strings.HasPrefix(e.mount, "/mnt/") || strings.HasPrefix(e.mount, "/media/") || strings.HasPrefix(e.mount, "/vol") || strings.HasPrefix(e.mount, "/data") {
+		score += 50
+	}
+	// Shorter mount paths win ties (e.g. /mnt/storage beats /mnt/storage/sub).
+	score -= len(e.mount)
+	return score
+}
+
+func sameUnderlyingDisk(a, b diskCandidate) bool {
+	if a.entry.mount == b.entry.mount {
+		return true
+	}
+	// Same real kernel block device major:minor (major != 0) from /proc/self/mountinfo.
+	if a.entry.devID != "" && b.entry.devID != "" &&
+		!strings.HasPrefix(a.entry.devID, "0:") &&
+		a.entry.devID == b.entry.devID {
+		return true
+	}
+	// Same kernel filesystem ID (catches bind mounts & Btrfs/ZFS subvolumes on the same pool).
+	if a.stats.hasID && b.stats.hasID && a.stats.fsid == b.stats.fsid {
+		return true
+	}
+	// Same concrete device path.
+	if a.entry.dev != "" && a.entry.dev != "overlay" && a.entry.dev != "none" && a.entry.dev == b.entry.dev {
+		return true
+	}
+	// Docker container rootfs (overlay at /) vs bind mount (e.g. /app/data) backed by the exact same host disk:
+	// overlayfs synthesizes a distinct devID/fsid but delegates statfs block & inode geometry directly to the host FS.
+	if (a.entry.fs == "overlay") != (b.entry.fs == "overlay") {
+		if a.stats.bsize > 0 && a.stats.bsize == b.stats.bsize && a.stats.blocks > 0 && a.stats.blocks == b.stats.blocks {
+			if a.stats.files > 0 && b.stats.files > 0 && a.stats.files != b.stats.files {
+				return false
+			}
+			blockTol := a.stats.blocks / 1000
+			if blockTol < 16384 {
+				blockTol = 16384
+			}
+			if absDiffUint64(a.stats.bfree, b.stats.bfree) > blockTol {
+				return false
+			}
+			if a.stats.files > 0 && b.stats.files > 0 {
+				inodeTol := a.stats.files / 1000
+				if inodeTol < 256 {
+					inodeTol = 256
+				}
+				if absDiffUint64(a.stats.ffree, b.stats.ffree) > inodeTol {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func collectDiskMounts(
+	entries []mountEntry,
+	isDirFn func(string) bool,
+	statFn func(string) (fsStats, bool),
+	fallbackPath string,
+) []DiskInfo {
+	var groups []diskCandidate
+
+	for _, e := range entries {
+		if !allowedFS[e.fs] {
+			continue
+		}
+		if e.fs == "overlay" && e.mount != "/" {
+			continue
+		}
+		if isIgnoredMountPath(e.mount) {
+			continue
+		}
+		if isDirFn != nil && !isDirFn(e.mount) {
+			continue
+		}
+		st, ok := statFn(e.mount)
+		if !ok || st.total < 100<<20 {
+			continue
+		}
+
+		cand := diskCandidate{
+			entry:   e,
+			stats:   st,
+			realDev: e.dev,
+		}
+
+		merged := false
+		for i := range groups {
+			if !sameUnderlyingDisk(groups[i], cand) {
+				continue
+			}
+			merged = true
+			if mountPriority(cand.entry) > mountPriority(groups[i].entry) {
+				realDev := cand.realDev
+				if (realDev == "" || realDev == "overlay") && groups[i].realDev != "" && groups[i].realDev != "overlay" {
+					realDev = groups[i].realDev
+				}
+				groups[i] = cand
+				groups[i].realDev = realDev
+			} else if (groups[i].realDev == "" || groups[i].realDev == "overlay") && cand.realDev != "" && cand.realDev != "overlay" {
+				groups[i].realDev = cand.realDev
+			}
+			break
+		}
+		if !merged {
+			groups = append(groups, cand)
+		}
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].entry.mount == "/" {
+			return true
+		}
+		if groups[j].entry.mount == "/" {
+			return false
+		}
+		return groups[i].entry.mount < groups[j].entry.mount
+	})
+
+	out := make([]DiskInfo, 0, len(groups))
+	for _, g := range groups {
+		pct := 0.0
+		if g.stats.total > 0 {
+			pct = round1(float64(g.stats.used) / float64(g.stats.total) * 100)
+		}
+		dev := g.realDev
+		if dev == "" {
+			dev = g.entry.dev
+		}
+		out = append(out, DiskInfo{
+			Mount:      g.entry.mount,
+			Device:     dev,
+			TotalBytes: g.stats.total,
+			UsedBytes:  g.stats.used,
+			Percent:    pct,
+		})
+	}
+
+	if len(out) == 0 && fallbackPath != "" {
+		if st, ok := statFn(fallbackPath); ok {
+			pct := 0.0
+			if st.total > 0 {
+				pct = round1(float64(st.used) / float64(st.total) * 100)
+			}
+			out = append(out, DiskInfo{Mount: "/", Device: "local", TotalBytes: st.total, UsedBytes: st.used, Percent: pct})
+		}
+	}
+	return out
 }
 
 func readDiskMounts(fallbackPath string) []DiskInfo {
-	f, err := os.Open("/proc/mounts")
-	var out []DiskInfo
-	seenDev := make(map[string]bool)
-	seenMount := make(map[string]bool)
-	if err == nil {
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			if len(fields) < 3 {
-				continue
-			}
-			dev, mount, fs := fields[0], fields[1], fields[2]
-			if !allowedFS[fs] {
-				continue
-			}
-			if mount != "/" && (strings.HasPrefix(mount, "/boot") || strings.HasPrefix(mount, "/snap") ||
-				strings.HasPrefix(mount, "/var/lib/docker") || strings.HasPrefix(mount, "/var/lib/containerd") ||
-				strings.HasPrefix(mount, "/run") || strings.HasPrefix(mount, "/sys") ||
-				strings.HasPrefix(mount, "/proc") || strings.HasPrefix(mount, "/dev")) {
-				continue
-			}
-			if (dev != "overlay" && seenDev[dev]) || seenMount[mount] {
-				continue
-			}
-			total, used := readDiskUsage(mount)
-			if total < 100<<20 {
-				continue
-			}
-			seenDev[dev], seenMount[mount] = true, true
-			pct := 0.0
-			if total > 0 {
-				pct = round1(float64(used) / float64(total) * 100)
-			}
-			out = append(out, DiskInfo{Mount: mount, Device: dev, TotalBytes: total, UsedBytes: used, Percent: pct})
-		}
+	var entries []mountEntry
+	if f, err := os.Open("/proc/self/mountinfo"); err == nil {
+		entries = parseMountInfo(f)
+		_ = f.Close()
+	} else if f, err := os.Open("/proc/mounts"); err == nil {
+		entries = parseProcMounts(f)
+		_ = f.Close()
 	}
-	if len(out) == 0 && fallbackPath != "" {
-		total, used := readDiskUsage(fallbackPath)
-		pct := 0.0
-		if total > 0 {
-			pct = round1(float64(used) / float64(total) * 100)
-		}
-		out = append(out, DiskInfo{Mount: "/", Device: "local", TotalBytes: total, UsedBytes: used, Percent: pct})
+	isDir := func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && fi.IsDir()
 	}
-	return out
+	return collectDiskMounts(entries, isDir, readFSStats, fallbackPath)
 }
 
 func readLoads() (l1, l5, l15 float64) {

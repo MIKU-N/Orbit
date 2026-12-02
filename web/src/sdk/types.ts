@@ -35,6 +35,7 @@ import type {
   SettingsContrib,
   ShareScopes,
   SharingSpec,
+  SiteConfig,
   StagedFile,
   SystemMetrics,
   ThemeMode,
@@ -78,6 +79,7 @@ export type {
   SettingsContrib,
   ShareScopes,
   SharingSpec,
+  SiteConfig,
   StagedFile,
   SystemMetrics,
   ThemeMode,
@@ -186,6 +188,9 @@ export interface HostAPI {
   cycleZone: () => void;
   limits: { lan_mb: number; ts_mb: number; wan_mb: number };
   publicConfig: PublicConfig | null;
+  siteConfig: SiteConfig;
+  effectiveSiteName: string;
+  effectiveSiteLogo: string;
 
   settings: UserSettings;
   cdnBase: string;

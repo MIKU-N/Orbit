@@ -86,6 +86,11 @@ const DefaultSettingsJSON = `{
     "showPoweredBy": true,
     "glassBg": false
   },
+  "siteConfig": {
+    "name": "",
+    "logo": "",
+    "showInTopBar": false
+  },
   "visibleItems": {
     "clock": true,
     "search": true,

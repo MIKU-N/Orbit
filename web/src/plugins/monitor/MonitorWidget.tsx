@@ -42,7 +42,11 @@ export function MonitorWidget({
     : ['cpu', 'ram', 'disk'];
   const cols = config.columns || 3;
   const gridClass =
-    cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3';
+    cols === 2
+      ? 'grid-cols-2'
+      : cols === 4
+        ? 'grid-cols-2 @[420px]:grid-cols-4'
+        : 'grid-cols-2 @[320px]:grid-cols-3';
 
   const tileStyle = cardless ? undefined : { background: 'var(--pill-bg)' };
   const mutedStyle = { color: cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)' };
@@ -62,7 +66,7 @@ export function MonitorWidget({
               <div className="font-mono font-semibold">{Math.round(metrics?.cpu_percent || 0)}%</div>
             </div>
             {config.showSparkline && (
-              <svg viewBox="0 0 56 20" className="w-10 h-5 overflow-visible shrink-0 hidden sm:block">
+              <svg viewBox="0 0 56 20" className="w-10 h-5 overflow-visible shrink-0 hidden @[340px]:block">
                 <polyline
                   fill="none"
                   stroke="currentColor"
@@ -202,8 +206,8 @@ export function MonitorWidget({
       onClick={() => {
         if (!layoutEditing) onOpenDetail();
       }}
-      cardClassName="rounded-2xl p-4 space-y-2.5 cursor-pointer min-h-[108px] flex flex-col justify-center"
-      plainClassName="px-2 py-2 space-y-2 cursor-pointer flex flex-col justify-center"
+      cardClassName="@container rounded-2xl p-4 space-y-2.5 cursor-pointer min-h-[108px] flex flex-col justify-center"
+      plainClassName="@container px-2 py-2 space-y-2 cursor-pointer flex flex-col justify-center"
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
@@ -211,7 +215,7 @@ export function MonitorWidget({
           <span className="font-medium truncate">{displayTitle}</span>
           {config.showLanIP && (metrics?.lan_ip || metrics?.tailscale_ip) && (
             <span
-              className="font-mono px-1.5 py-[3px] rounded-md leading-none truncate hidden sm:inline-flex items-center"
+              className="font-mono px-1.5 py-[3px] rounded-md leading-none truncate hidden @[360px]:inline-flex items-center"
               style={{
                 background: cardless ? 'rgba(255,255,255,0.14)' : 'var(--pill-bg)',
                 color: cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)',

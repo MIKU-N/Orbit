@@ -525,7 +525,7 @@ export const api = {
 
   getSettings: () => req<{ settings: UserSettings }>('/api/settings'),
   putSettings: (settings: UserSettings) =>
-    req<{ settings: UserSettings }>('/api/settings', {
+    req<{ settings: UserSettings; site_config?: import('../types').SiteConfig }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify({ settings }),
     }),
