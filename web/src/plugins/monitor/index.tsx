@@ -1,9 +1,10 @@
 import { useOrbitHost } from '../../sdk/host';
-import type { OrbitPlugin } from '../../sdk/types';
+import type { OrbitPlugin, WidgetProps } from '../../sdk/types';
+import { MonitorDetailView } from './MonitorDetailView';
 import { MonitorSettingsPanel } from './MonitorSettingsPanel';
 import { MonitorWidget } from './MonitorWidget';
 
-function MonitorPluginWidget({ layoutKey, manifest }: { layoutKey: string; manifest: OrbitPlugin['manifest'] }) {
+function MonitorPluginWidget({ layoutKey, manifest, widget }: WidgetProps) {
   const host = useOrbitHost();
   const cardless = host.isWidgetCardless(layoutKey, Boolean(manifest.style?.defaultCardless));
   return (
@@ -13,7 +14,16 @@ function MonitorPluginWidget({ layoutKey, manifest }: { layoutKey: string; manif
       cardless={cardless}
       enableTilt={host.settings.enableTilt && host.settings.enableAnimations !== false}
       layoutEditing={host.layoutEditing}
-      onOpenDetail={() => host.openSettings('monitor')}
+      onOpenDetail={() =>
+        host.openWidgetDetail({
+          widgetKey: layoutKey,
+          pluginId: manifest.id,
+          widgetId: widget.id,
+          title: host.settings.monitorConfig.title?.trim() || widget.detail?.title || '宿主机实时遥测',
+          subtitle: widget.detail?.subtitle,
+          size: widget.detail?.size || 'lg',
+        })
+      }
     />
   );
 }
@@ -54,18 +64,30 @@ export const monitorPlugin: OrbitPlugin = {
           defaultW: 540,
           resizable: true,
           defaultVisible: true,
+          detail: {
+            enabled: true,
+            title: '宿主机实时遥测',
+            subtitle: 'CPU 曲线、内存/Swap、网络吞吐与磁盘挂载点详情',
+            size: 'lg',
+            trigger: 'both',
+          },
         },
       ],
       settings: {
         tabId: 'monitor',
         label: '系统监控',
         icon: 'cpu',
+        group: 'system',
+        order: 10,
         searchKeywords: ['监控', 'cpu', '内存', '磁盘', '挂载点', '网速', 'ip'],
       },
     },
   },
   widgets: {
     main: MonitorPluginWidget,
+  },
+  widgetDetails: {
+    main: MonitorDetailView,
   },
   settingsPanel: MonitorSettingsPanel,
 };

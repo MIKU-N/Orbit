@@ -91,6 +91,28 @@ button, input, select, textarea, code, pre, kbd {
   text-shadow: var(--hero-shadow);
 }
 
+/* View-aware visibility helpers for single-entry plugins supporting detail big card */
+:root[data-view="detail"] .orbit-card-only {
+  display: none !important;
+}
+
+:root:not([data-view="detail"]) .orbit-detail-only {
+  display: none !important;
+}
+
+:root[data-view="card"][data-detail-click="true"] body {
+  cursor: pointer;
+}
+
+:root[data-view="card"][data-detail-click="true"] input,
+:root[data-view="card"][data-detail-click="true"] textarea {
+  cursor: text;
+}
+
+:root[data-view="card"][data-detail-click="true"] [data-no-detail] {
+  cursor: default;
+}
+
 .orbit-mono, .mono {
   font-variant-numeric: tabular-nums;
 }
@@ -123,44 +145,48 @@ button, input, select, textarea, code, pre, kbd {
   background-color: var(--hover-bg);
 }
 
-/* Official sub-card surface & unified spotlight/3D-tilt motion (driven by OrbitPluginSDK) */
+/* Official sub-card surface & crisp behind-text spotlight motion (driven by OrbitPluginSDK) */
 .orbit-motion-card {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
-  will-change: transform;
   background: var(--pill-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
               border-color 180ms ease,
-              box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
               background-color 200ms ease;
+}
+
+.orbit-motion-card > * {
+  position: relative;
+  z-index: 1;
 }
 
 .orbit-motion-card::before {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 0;
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 200ms ease;
+  transition: opacity 180ms ease;
   background: radial-gradient(
     var(--spot-r, 110px) circle at var(--mx, 50%) var(--my, 50%),
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.05) 42%,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 42%,
     transparent 72%
   );
 }
 
 :root[data-theme="light"] .orbit-motion-card::before,
 :root[data-glass="light"] .orbit-motion-card::before {
-  mix-blend-mode: overlay;
   background: radial-gradient(
     var(--spot-r, 110px) circle at var(--mx, 50%) var(--my, 50%),
-    rgba(255, 255, 255, 0.5) 0%,
-    rgba(255, 255, 255, 0.16) 42%,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 255, 255, 0.12) 42%,
     transparent 72%
   );
 }
@@ -178,7 +204,7 @@ button, input, select, textarea, code, pre, kbd {
 
 .orbit-motion-card[data-tilt="off"]:not([data-disabled="true"]):hover,
 :root[data-orbit-spotlight="off"] .orbit-motion-card:not([data-disabled="true"]):hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
 }
 
 .orbit-motion-card[data-spotlight="on"][data-spot-hover="true"]::before {
@@ -215,19 +241,49 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
   var reqSeq = 0;
   var pending = new Map();
   var themeListeners = new Set();
+  var kvChangeListeners = new Set();
   var boundCards = new Set();
+
+  function detectInitialView() {
+    var fromAttr = document.documentElement.dataset.view;
+    if (fromAttr === 'detail' || fromAttr === 'settings' || fromAttr === 'card') return fromAttr;
+    try {
+      var q = new URLSearchParams(global.location ? global.location.search : '').get('view');
+      if (q === 'detail' || q === 'settings') return q;
+    } catch (_) {}
+    return 'card';
+  }
+
+  var initialView = detectInitialView();
+  document.documentElement.dataset.view = initialView;
 
   var state = {
     theme: document.documentElement.dataset.theme || 'dark',
     cardless: document.documentElement.dataset.cardless === 'true',
     animations: document.documentElement.dataset.orbitAnimations !== 'off',
     spotlight: document.documentElement.dataset.orbitSpotlight !== 'off',
+    view: initialView,
+    subTab: '',
+    detailEnabled: false,
+    detailTrigger: 'both',
+    detailPayload: null,
+    layoutEditing: false,
     zone: 'lan',
     isGuest: false,
     cdnBase: '',
     config: {},
+    configVersion: 0,
     vars: {}
   };
+
+  function syncDetailClickAttr() {
+    var clickable = state.view === 'card' &&
+      !state.layoutEditing &&
+      Boolean(state.detailEnabled) &&
+      (state.detailTrigger === 'click' || state.detailTrigger === 'both');
+    document.documentElement.dataset.detailClick = clickable ? 'true' : 'false';
+  }
+  syncDetailClickAttr();
 
   function postToHost(payload) {
     if (global.parent && global.parent !== global) {
@@ -279,9 +335,7 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
     el.style.setProperty('--my', (normY * h).toFixed(1) + 'px');
     el.style.setProperty('--spot-r', spotR + 'px');
     el.dataset.spotHover = 'true';
-    var rx = (normY - 0.5) * -5;
-    var ry = (normX - 0.5) * 5;
-    el.style.transform = 'perspective(700px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translateY(-2px)';
+    el.style.transform = 'translateY(-1px)';
   }
 
   function bindCard(el) {
@@ -321,7 +375,7 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
   var rafId = 0;
   var pendingMove = null;
   document.addEventListener('mousemove', function (ev) {
-    if (global.__orbitHostPointerBound) return;
+    if (global.__orbitHostPointerBound || state.view !== 'card') return;
     pendingMove = { x: ev.clientX, y: ev.clientY };
     if (!rafId) {
       rafId = requestAnimationFrame(function () {
@@ -334,15 +388,66 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
   }, { passive: true });
 
   document.documentElement.addEventListener('mouseleave', function () {
-    if (global.__orbitHostPointerBound) return;
+    if (global.__orbitHostPointerBound || state.view !== 'card') return;
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     pendingMove = null;
     postToHost({ type: 'orbit:pointer', action: 'leave' });
   }, { passive: true });
 
+  var INTERACTIVE_SELECTOR = 'button, a, input, select, textarea, label, summary, details, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], [role="option"], [contenteditable="true"], [data-no-detail]';
+
+  function openDetail(opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    postToHost({
+      type: 'orbit:detail:open',
+      title: typeof o.title === 'string' ? o.title : undefined,
+      subtitle: typeof o.subtitle === 'string' ? o.subtitle : undefined,
+      size: typeof o.size === 'string' ? o.size : undefined,
+      payload: o.payload !== undefined ? o.payload : undefined
+    });
+  }
+
+  function closeDetail() {
+    postToHost({ type: 'orbit:detail:close' });
+  }
+
+  function configureDetail(opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    if (typeof o.enabled === 'boolean') state.detailEnabled = o.enabled;
+    if (typeof o.trigger === 'string') state.detailTrigger = o.trigger;
+    syncDetailClickAttr();
+    postToHost({
+      type: 'orbit:detail:config',
+      enabled: Boolean(o.enabled),
+      title: typeof o.title === 'string' ? o.title : undefined,
+      subtitle: typeof o.subtitle === 'string' ? o.subtitle : undefined,
+      size: typeof o.size === 'string' ? o.size : undefined,
+      trigger: typeof o.trigger === 'string' ? o.trigger : undefined
+    });
+  }
+
+  document.addEventListener('click', function (ev) {
+    if (global.__orbitHostDetailClickBound) return;
+    if (state.view !== 'card' || state.layoutEditing || !state.detailEnabled) return;
+    if (state.detailTrigger !== 'click' && state.detailTrigger !== 'both') return;
+    if (ev.defaultPrevented || ev.button !== 0) return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var sel = global.getSelection ? global.getSelection() : null;
+    if (sel && String(sel.toString() || '').trim().length > 0) return;
+    var target = ev.target;
+    if (target && target.closest && target.closest(INTERACTIVE_SELECTOR)) return;
+    openDetail();
+  });
+
   global.addEventListener('message', function (ev) {
     if (origin !== '*' && ev.origin !== origin) return;
     var d = ev.data || {};
+    if (d.type === 'orbit:kv:changed') {
+      kvChangeListeners.forEach(function (cb) {
+        try { cb({ key: d.key, value: d.value, deleted: Boolean(d.deleted) }); } catch (_) {}
+      });
+      return;
+    }
     if (d.type === 'orbit:theme') {
       if (d.theme) {
         state.theme = d.theme;
@@ -362,10 +467,21 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
         state.spotlight = d.spotlight;
         document.documentElement.dataset.orbitSpotlight = d.spotlight ? 'on' : 'off';
       }
+      if (d.view === 'card' || d.view === 'detail' || d.view === 'settings') {
+        state.view = d.view;
+        document.documentElement.dataset.view = d.view;
+      }
+      if (typeof d.subTab === 'string') state.subTab = d.subTab;
+      if (typeof d.detailEnabled === 'boolean') state.detailEnabled = d.detailEnabled;
+      if (typeof d.detailTrigger === 'string') state.detailTrigger = d.detailTrigger;
+      if (d.detailPayload !== undefined) state.detailPayload = d.detailPayload;
+      if (typeof d.layoutEditing === 'boolean') state.layoutEditing = d.layoutEditing;
+      syncDetailClickAttr();
       if (d.zone) state.zone = d.zone;
       if (typeof d.isGuest === 'boolean') state.isGuest = d.isGuest;
       if (typeof d.cdnBase === 'string') state.cdnBase = d.cdnBase;
       if (d.config && typeof d.config === 'object') state.config = d.config;
+      if (typeof d.configVersion === 'number') state.configVersion = d.configVersion;
       if (d.vars) {
         state.vars = d.vars;
         var keys = Object.keys(d.vars);
@@ -430,14 +546,25 @@ const orbitPluginSDKJS = `/* Orbit Official Plugin SDK Runtime (/api/sdk/orbit-p
   }
 
   global.OrbitPluginSDK = {
-    version: '1.0.0',
+    version: '1.1.0',
     getState: function () { return Object.assign({}, state); },
+    getView: function () { return state.view; },
+    isDetail: function () { return state.view === 'detail'; },
+    getDetailPayload: function () { return state.detailPayload; },
     ready: function () { postToHost({ type: 'orbit:ready' }); },
     onTheme: function (cb) {
       if (typeof cb !== 'function') return function () {};
       themeListeners.add(cb);
       return function () { themeListeners.delete(cb); };
     },
+    onKvChange: function (cb) {
+      if (typeof cb !== 'function') return function () {};
+      kvChangeListeners.add(cb);
+      return function () { kvChangeListeners.delete(cb); };
+    },
+    openDetail: openDetail,
+    closeDetail: closeDetail,
+    configureDetail: configureDetail,
     toast: function (msg, warn) {
       postToHost({ type: 'orbit:toast', msg: String(msg || ''), warn: Boolean(warn) });
     },

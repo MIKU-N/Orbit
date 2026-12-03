@@ -63,6 +63,8 @@ func (p *Plugin) Manifest() plugin.Manifest {
 				TabID:          "bookmarks",
 				Label:          "书签管理",
 				Icon:           "bookmark",
+				Group:          "workspace",
+				Order:          40,
 				SearchKeywords: []string{"书签", "分组", "导入", "浏览器", "html", "sun-panel", "卡片视图", "图标视图", "批量删除", "编辑", "列表"},
 			},
 			SearchProvider: &plugin.SearchProviderContrib{

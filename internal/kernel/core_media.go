@@ -116,6 +116,20 @@ func (b *BingService) cachedOrFallback() ([]BingItem, bool) {
 	if len(b.items) > 0 {
 		return append([]BingItem(nil), b.items...), false
 	}
+	diskItems := make([]BingItem, 0, 8)
+	for i := 0; i < 8; i++ {
+		cacheFile := filepath.Join(b.dataDir, "cache", "bing", fmt.Sprintf("bing_%d.jpg", i))
+		if st, err := os.Stat(cacheFile); err == nil && st.Size() > 1024 {
+			diskItems = append(diskItems, BingItem{
+				Idx:   i,
+				Title: fmt.Sprintf("Bing 壁纸 #%d", i+1),
+				URL:   fmt.Sprintf("/api/wallpaper/bing/image?idx=%d", i),
+			})
+		}
+	}
+	if len(diskItems) > 0 {
+		return diskItems, false
+	}
 	return []BingItem{}, true
 }
 

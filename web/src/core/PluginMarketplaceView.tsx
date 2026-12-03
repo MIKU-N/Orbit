@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -7,8 +7,10 @@ import {
   Database,
   Download,
   ExternalLink,
+  Filter,
   GitBranch,
   Globe,
+  History,
   Loader2,
   Plus,
   RefreshCw,
@@ -16,6 +18,7 @@ import {
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Store,
   Trash2,
   X,
@@ -26,9 +29,89 @@ import { CenteredModal, OrbitSelect, formatBytes, getPluginIcon } from '../sdk/p
 import type {
   MarketCatalogItem,
   MarketCatalogResponse,
+  MarketChangelogEntry,
   MarketMirrorMode,
   MarketSource,
 } from '../sdk/types';
+
+export interface PendingMarketAction {
+  type: 'upgrade' | 'changelog';
+  item: MarketCatalogItem;
+}
+
+function normalizeVersion(v?: string): string {
+  return (v || '').trim().replace(/^[vV]/, '');
+}
+
+function compareSemver(a?: string, b?: string): number {
+  const parse = (raw?: string): [number, number, number] => {
+    let s = normalizeVersion(raw);
+    const cut = s.search(/[-+]/);
+    if (cut >= 0) s = s.slice(0, cut);
+    if (!s) return [0, 0, 0];
+    const parts = s.split('.');
+    return [
+      Number.parseInt(parts[0] || '0', 10) || 0,
+      Number.parseInt(parts[1] || '0', 10) || 0,
+      Number.parseInt(parts[2] || '0', 10) || 0,
+    ];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] < pb[i]) return -1;
+    if (pa[i] > pb[i]) return 1;
+  }
+  return 0;
+}
+
+function getEffectiveChangelog(item: MarketCatalogItem): MarketChangelogEntry[] {
+  const entries = (item.changelog || [])
+    .map((entry) => ({
+      version: normalizeVersion(entry?.version),
+      date: entry?.date?.trim() || undefined,
+      changes: Array.isArray(entry?.changes)
+        ? entry.changes.map((c) => String(c || '').trim()).filter(Boolean)
+        : [],
+    }))
+    .filter((entry) => entry.version && entry.changes.length > 0);
+  if (entries.length > 0) return entries;
+
+  const notes = item.releaseNotes?.trim();
+  if (notes) {
+    return [
+      {
+        version: normalizeVersion(item.version) || item.version,
+        date: item.updatedAt ? item.updatedAt.slice(0, 10) : undefined,
+        changes: [notes],
+      },
+    ];
+  }
+  return [];
+}
+
+function getUpgradeChangelogEntries(item: MarketCatalogItem): MarketChangelogEntry[] {
+  const all = getEffectiveChangelog(item);
+  if (all.length === 0) return [];
+  if (item.installedVersion) {
+    const newer = all.filter((e) => compareSemver(e.version, item.installedVersion) > 0);
+    if (newer.length > 0) return newer;
+  }
+  return all.slice(0, 1);
+}
+
+function getLatestReleaseSummary(item: MarketCatalogItem): string | null {
+  const notes = item.releaseNotes?.trim();
+  if (notes) return notes;
+  const entries = getUpgradeChangelogEntries(item);
+  const bullets = entries.flatMap((e) => e.changes).filter(Boolean);
+  if (bullets.length === 0) return null;
+  return bullets.slice(0, 2).join('；');
+}
+
+function hasChangelogInfo(item: MarketCatalogItem): boolean {
+  return getEffectiveChangelog(item).length > 0;
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   all: '全部',
@@ -51,8 +134,12 @@ interface PluginMarketplaceViewProps {
   catalog: MarketCatalogResponse | null;
   loading: boolean;
   error: string | null;
+  updatesOnly?: boolean;
+  onUpdatesOnlyChange?: (next: boolean) => void;
+  pendingAction?: PendingMarketAction | null;
+  onConsumePendingAction?: () => void;
   onRefresh: (force?: boolean) => Promise<void>;
-  onInstalled: (pluginId: string, hasConfig: boolean) => Promise<void>;
+  onInstalled: (pluginId?: string, hasConfig?: boolean) => Promise<void>;
   onOpenInstalledConfig?: (pluginId: string) => void;
 }
 
@@ -60,6 +147,10 @@ export function PluginMarketplaceView({
   catalog,
   loading,
   error,
+  updatesOnly: updatesOnlyProp,
+  onUpdatesOnlyChange,
+  pendingAction,
+  onConsumePendingAction,
   onRefresh,
   onInstalled,
   onOpenInstalledConfig,
@@ -67,9 +158,17 @@ export function PluginMarketplaceView({
   const host = useOrbitHost();
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
+  const [internalUpdatesOnly, setInternalUpdatesOnly] = useState(false);
   const [confirmItem, setConfirmItem] = useState<MarketCatalogItem | null>(null);
   const [cachedConfirmItem, setCachedConfirmItem] = useState<MarketCatalogItem | null>(null);
+  const [changelogItem, setChangelogItem] = useState<MarketCatalogItem | null>(null);
+  const [cachedChangelogItem, setCachedChangelogItem] = useState<MarketCatalogItem | null>(null);
   const [installingKey, setInstallingKey] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<{
+    done: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
 
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [sourcesLoading, setSourcesLoading] = useState(false);
@@ -81,12 +180,57 @@ export function PluginMarketplaceView({
   const [newMirror, setNewMirror] = useState<MarketMirrorMode>('auto');
   const [newCustomMirror, setNewCustomMirror] = useState('');
 
+  const updatesOnly = updatesOnlyProp ?? internalUpdatesOnly;
+  const setUpdatesOnly = useCallback(
+    (next: boolean) => {
+      if (onUpdatesOnlyChange) {
+        onUpdatesOnlyChange(next);
+      } else {
+        setInternalUpdatesOnly(next);
+      }
+    },
+    [onUpdatesOnlyChange],
+  );
+
   useEffect(() => {
     if (confirmItem) setCachedConfirmItem(confirmItem);
   }, [confirmItem]);
 
+  useEffect(() => {
+    if (changelogItem) setCachedChangelogItem(changelogItem);
+  }, [changelogItem]);
+
   const plugins = catalog?.plugins || [];
   const sources = catalog?.sources || [];
+
+  const updatablePlugins = useMemo(() => plugins.filter((p) => p.hasUpdate), [plugins]);
+  const compatibleUpdatablePlugins = useMemo(
+    () => updatablePlugins.filter((p) => p.compatible && !p.isBuiltinShadow),
+    [updatablePlugins],
+  );
+  const updateCount = updatablePlugins.length;
+
+  useEffect(() => {
+    if (updatesOnly && catalog && updateCount === 0) {
+      setUpdatesOnly(false);
+    }
+  }, [catalog, setUpdatesOnly, updateCount, updatesOnly]);
+
+  useEffect(() => {
+    if (!pendingAction) return;
+    const fresh =
+      plugins.find(
+        (p) => p.sourceId === pendingAction.item.sourceId && p.id === pendingAction.item.id,
+      ) || pendingAction.item;
+    if (pendingAction.type === 'upgrade') {
+      setChangelogItem(null);
+      setConfirmItem(fresh);
+    } else {
+      setConfirmItem(null);
+      setChangelogItem(fresh);
+    }
+    onConsumePendingAction?.();
+  }, [onConsumePendingAction, pendingAction, plugins]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>(['all']);
@@ -99,6 +243,7 @@ export function PluginMarketplaceView({
   const filteredPlugins = useMemo(() => {
     const q = query.trim().toLowerCase();
     return plugins.filter((item) => {
+      if (updatesOnly && !item.hasUpdate) return false;
       const cat = item.category || 'other';
       if (activeCategory !== 'all' && cat !== activeCategory) return false;
       if (!q) return true;
@@ -108,13 +253,14 @@ export function PluginMarketplaceView({
         item.description,
         item.author,
         item.sourceName,
+        item.releaseNotes || '',
         ...(item.tags || []),
       ]
         .join(' ')
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [activeCategory, plugins, query]);
+  }, [activeCategory, plugins, query, updatesOnly]);
 
   const handleOpenSources = async () => {
     setSourcesOpen(true);
@@ -177,8 +323,8 @@ export function PluginMarketplaceView({
       await onInstalled(res.manifest.id, Boolean(item.hasConfigFields));
       host.toast(
         item.hasUpdate
-          ? `已更新「${res.manifest.name}」至 v${res.manifest.version}`
-          : `已安装「${res.manifest.name}」v${res.manifest.version}`,
+          ? `已更新「${res.manifest.name}」至 v${normalizeVersion(res.manifest.version)}`
+          : `已安装「${res.manifest.name}」v${normalizeVersion(res.manifest.version)}`,
       );
     } catch (e) {
       host.toast((e as Error).message || '安装失败', true);
@@ -187,7 +333,46 @@ export function PluginMarketplaceView({
     }
   };
 
+  const handleBatchUpgrade = async () => {
+    if (!host.isAdmin || batchProgress || installingKey) return;
+    const targets = compatibleUpdatablePlugins;
+    if (targets.length === 0) return;
+
+    let okCount = 0;
+    const failedNames: string[] = [];
+    for (let i = 0; i < targets.length; i += 1) {
+      const item = targets[i];
+      const key = `${item.sourceId}:${item.id}`;
+      setBatchProgress({ done: i, total: targets.length, currentName: item.name });
+      setInstallingKey(key);
+      try {
+        await api.installMarketPlugin(item.sourceId, item.id);
+        okCount += 1;
+      } catch {
+        failedNames.push(item.name);
+      }
+    }
+    setInstallingKey(null);
+    setBatchProgress(null);
+
+    if (okCount > 0) {
+      await onInstalled();
+    }
+    if (failedNames.length === 0) {
+      host.toast(`已全部更新 ${okCount} 个插件`);
+    } else if (okCount > 0) {
+      host.toast(
+        `已更新 ${okCount} 个插件，${failedNames.length} 个失败：${failedNames.join('、')}`,
+        true,
+      );
+    } else {
+      host.toast(`批量更新失败：${failedNames.join('、')}`, true);
+    }
+  };
+
   const activeConfirm = confirmItem || cachedConfirmItem;
+  const activeChangelog = changelogItem || cachedChangelogItem;
+  const incompatibleUpdateCount = updateCount - compatibleUpdatablePlugins.length;
 
   return (
     <div className="space-y-3.5">
@@ -243,6 +428,93 @@ export function PluginMarketplaceView({
           </button>
         </div>
       </div>
+
+      {host.isAdmin && updateCount > 0 && (
+        <div
+          className="p-3 rounded-xl flex items-center justify-between gap-3 flex-wrap"
+          style={{
+            background: 'rgba(99, 102, 241, 0.11)',
+            border: '1px solid rgba(99, 102, 241, 0.34)',
+          }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'rgba(99, 102, 241, 0.18)', color: 'var(--brand)' }}
+            >
+              <ArrowUpCircle className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-semibold text-xs leading-snug">
+                有 {updateCount} 个已安装插件可更新
+              </div>
+              <div className="text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>
+                {batchProgress
+                  ? `正在更新 ${batchProgress.currentName} (${batchProgress.done + 1}/${batchProgress.total})...`
+                  : incompatibleUpdateCount > 0
+                    ? `${compatibleUpdatablePlugins.length} 个兼容当前 Orbit 版本，${incompatibleUpdateCount} 个需先升级 Orbit`
+                    : updatablePlugins
+                        .slice(0, 3)
+                        .map((p) => `${p.name} v${normalizeVersion(p.version)}`)
+                        .join(' · ') +
+                      (updatablePlugins.length > 3 ? ` 等 ${updatablePlugins.length} 项` : '')}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !updatesOnly;
+                if (next) setActiveCategory('all');
+                setUpdatesOnly(next);
+              }}
+              className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-colors"
+              style={
+                updatesOnly
+                  ? {
+                      background: 'var(--brand-solid)',
+                      color: '#fff',
+                      border: '1px solid transparent',
+                    }
+                  : {
+                      background: 'var(--pill-bg)',
+                      color: 'var(--ink)',
+                      border: '1px solid var(--glass-border)',
+                    }
+              }
+            >
+              <Filter className="w-3 h-3" />
+              <span>仅看可更新</span>
+            </button>
+
+            {compatibleUpdatablePlugins.length > 0 && (
+              <button
+                type="button"
+                disabled={Boolean(batchProgress || installingKey)}
+                onClick={() => void handleBatchUpgrade()}
+                className="h-7 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-medium text-white cursor-pointer transition-all hover:brightness-110 active:scale-95 disabled:opacity-50"
+                style={{ background: 'var(--brand-solid)' }}
+                title={`一键更新全部 ${compatibleUpdatablePlugins.length} 个兼容插件`}
+              >
+                {batchProgress ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ArrowUpCircle className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {batchProgress
+                    ? `更新中 (${batchProgress.done + 1}/${batchProgress.total})`
+                    : compatibleUpdatablePlugins.length < updateCount
+                      ? `全部更新 (${compatibleUpdatablePlugins.length})`
+                      : '全部更新'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {sources.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
@@ -330,11 +602,36 @@ export function PluginMarketplaceView({
         </div>
       ) : filteredPlugins.length === 0 ? (
         <div
-          className="py-8 px-4 rounded-xl text-center space-y-1.5 text-xs"
+          className="py-8 px-4 rounded-xl text-center space-y-2 text-xs"
           style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
         >
           <Store className="w-5 h-5 mx-auto opacity-60" />
-          <div>{query ? '没有匹配的社区插件' : '当前启用的市场源暂无插件'}</div>
+          <div>
+            {updatesOnly
+              ? query
+                ? '没有匹配的可更新插件'
+                : '当前没有待更新的插件'
+              : query
+                ? '没有匹配的社区插件'
+                : '当前启用的市场源暂无插件'}
+          </div>
+          {updatesOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setUpdatesOnly(false);
+                setActiveCategory('all');
+              }}
+              className="h-7 px-3 rounded-lg inline-flex items-center justify-center text-xs font-medium cursor-pointer orbit-hover"
+              style={{
+                background: 'var(--pill-hover)',
+                color: 'var(--ink)',
+                border: '1px solid var(--glass-border)',
+              }}
+            >
+              查看全部插件
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -344,6 +641,10 @@ export function PluginMarketplaceView({
             const isEsm = item.renderMode === 'esm';
             const proxyHosts = item.proxyHosts || [];
             const perms = item.permissions || [];
+            const itemHasChangelog = hasChangelogInfo(item);
+            const latestSummary = item.hasUpdate ? getLatestReleaseSummary(item) : null;
+            const cleanLatestVer = normalizeVersion(item.version);
+            const cleanInstalledVer = normalizeVersion(item.installedVersion);
 
             return (
               <div
@@ -354,7 +655,7 @@ export function PluginMarketplaceView({
                   border: `1px solid ${item.hasUpdate ? 'rgba(99,102,241,0.42)' : 'var(--glass-border)'}`,
                 }}
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap sm:flex-nowrap">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <span
                       className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
@@ -365,13 +666,29 @@ export function PluginMarketplaceView({
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-semibold text-xs leading-snug">{item.name}</span>
-                        <span className="kbd-chip font-mono text-[10px]">v{item.version}</span>
+                        {item.hasUpdate && cleanInstalledVer ? (
+                          <span
+                            className="kbd-chip font-mono font-medium text-[10px] inline-flex items-center gap-1"
+                            style={{
+                              color: 'var(--brand)',
+                              background: 'rgba(99, 102, 241, 0.16)',
+                              borderColor: 'rgba(99, 102, 241, 0.38)',
+                            }}
+                          >
+                            <ArrowUpCircle className="w-2.5 h-2.5 shrink-0" />
+                            <span>
+                              v{cleanInstalledVer} → v{cleanLatestVer}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="kbd-chip font-mono text-[10px]">v{cleanLatestVer}</span>
+                        )}
                         {item.author && (
                           <span className="text-[11px]" style={{ color: 'var(--ink-subtle)' }}>
                             by {item.author}
                           </span>
                         )}
-                        {item.hasUpdate && (
+                        {item.hasUpdate && !cleanInstalledVer && (
                           <span
                             className="kbd-chip font-medium text-[10px]"
                             style={{
@@ -380,7 +697,7 @@ export function PluginMarketplaceView({
                               borderColor: 'rgba(99, 102, 241, 0.35)',
                             }}
                           >
-                            可更新 (当前 v{item.installedVersion})
+                            可更新
                           </span>
                         )}
                         {item.installed && !item.hasUpdate && (
@@ -416,7 +733,7 @@ export function PluginMarketplaceView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                     {item.homepage && (
                       <a
                         href={item.homepage}
@@ -428,6 +745,18 @@ export function PluginMarketplaceView({
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
+                    )}
+                    {itemHasChangelog && (
+                      <button
+                        type="button"
+                        onClick={() => setChangelogItem(item)}
+                        className="h-7 px-2 rounded-lg inline-flex items-center justify-center gap-1 text-xs cursor-pointer orbit-hover"
+                        style={{ background: 'var(--pill-hover)', color: 'var(--ink)' }}
+                        title="查看版本更新日志"
+                      >
+                        <History className="w-3 h-3" />
+                        <span>更新日志</span>
+                      </button>
                     )}
                     {host.isAdmin && item.installed && item.hasConfigFields && onOpenInstalledConfig && (
                       <button
@@ -443,7 +772,7 @@ export function PluginMarketplaceView({
                     {host.isAdmin && !item.isBuiltinShadow && (
                       <button
                         type="button"
-                        disabled={isInstalling}
+                        disabled={isInstalling || Boolean(batchProgress)}
                         onClick={() => setConfirmItem(item)}
                         className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-medium cursor-pointer transition-all hover:brightness-110 disabled:opacity-50"
                         style={
@@ -464,6 +793,39 @@ export function PluginMarketplaceView({
                     )}
                   </div>
                 </div>
+
+                {item.hasUpdate && latestSummary && (
+                  <div
+                    className="px-2.5 py-2 rounded-lg text-[11px] space-y-1"
+                    style={{
+                      background: 'rgba(99, 102, 241, 0.08)',
+                      border: '1px solid rgba(99, 102, 241, 0.24)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="font-medium inline-flex items-center gap-1"
+                        style={{ color: 'var(--brand)' }}
+                      >
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>v{cleanLatestVer} 更新摘要</span>
+                      </span>
+                      {itemHasChangelog && (
+                        <button
+                          type="button"
+                          onClick={() => setChangelogItem(item)}
+                          className="text-[10.5px] font-medium cursor-pointer hover:underline shrink-0"
+                          style={{ color: 'var(--brand)' }}
+                        >
+                          完整日志
+                        </button>
+                      )}
+                    </div>
+                    <div className="leading-relaxed line-clamp-2" style={{ color: 'var(--ink)' }}>
+                      {latestSummary}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
                   <span
@@ -525,12 +887,235 @@ export function PluginMarketplaceView({
         </div>
       )}
 
+      {/* Plugin Changelog Viewer Modal */}
+      <CenteredModal
+        open={Boolean(changelogItem)}
+        onClose={() => setChangelogItem(null)}
+        zIndexClass="z-[60]"
+        panelClassName="w-full max-w-lg max-h-[84vh] flex flex-col overflow-hidden p-5 gap-4 text-xs"
+      >
+        {activeChangelog && (() => {
+          const entries = getEffectiveChangelog(activeChangelog);
+          const latestVer = normalizeVersion(activeChangelog.version);
+          const installedVer = normalizeVersion(activeChangelog.installedVersion);
+          const canUpgradeInline = Boolean(
+            host.isAdmin &&
+              activeChangelog.hasUpdate &&
+              activeChangelog.compatible &&
+              !activeChangelog.isBuiltinShadow,
+          );
+
+          return (
+            <>
+              <div className="flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ background: 'var(--code-bg)', color: 'var(--brand)' }}
+                  >
+                    {getPluginIcon(activeChangelog.icon || 'plug', 'w-4 h-4')}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold truncate">
+                      {activeChangelog.name} · 更新日志
+                    </h3>
+                    <div className="text-[11px] font-mono truncate" style={{ color: 'var(--ink-muted)' }}>
+                      {activeChangelog.installed && installedVer
+                        ? `当前已安装 v${installedVer} · 最新 v${latestVer}`
+                        : `${activeChangelog.id} · 最新 v${latestVer}`}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChangelogItem(null)}
+                  className="p-1.5 rounded-lg opacity-70 hover:opacity-100 orbit-hover cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1">
+                {entries.length === 0 ? (
+                  <div
+                    className="py-8 px-4 rounded-xl text-center"
+                    style={{ background: 'var(--pill-bg)', color: 'var(--ink-muted)' }}
+                  >
+                    暂无版本更新日志
+                  </div>
+                ) : (
+                  entries.map((entry, idx) => {
+                    const isLatest =
+                      idx === 0 || compareSemver(entry.version, latestVer) === 0;
+                    const isCurrent = Boolean(
+                      activeChangelog.installed &&
+                        installedVer &&
+                        compareSemver(entry.version, installedVer) === 0,
+                    );
+                    const isPendingUpgrade = Boolean(
+                      activeChangelog.hasUpdate &&
+                        installedVer &&
+                        compareSemver(entry.version, installedVer) > 0,
+                    );
+
+                    return (
+                      <div
+                        key={`${entry.version}-${idx}`}
+                        className="p-3 rounded-xl space-y-2"
+                        style={{
+                          background: isPendingUpgrade
+                            ? 'rgba(99, 102, 241, 0.08)'
+                            : 'var(--pill-bg)',
+                          border: `1px solid ${
+                            isPendingUpgrade
+                              ? 'rgba(99, 102, 241, 0.32)'
+                              : 'var(--glass-border)'
+                          }`,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-semibold text-xs">
+                              v{normalizeVersion(entry.version)}
+                            </span>
+                            {isLatest && (
+                              <span
+                                className="kbd-chip text-[10px] font-medium"
+                                style={{
+                                  color: 'var(--brand)',
+                                  background: 'rgba(99, 102, 241, 0.16)',
+                                  borderColor: 'rgba(99, 102, 241, 0.36)',
+                                }}
+                              >
+                                最新
+                              </span>
+                            )}
+                            {isCurrent && (
+                              <span
+                                className="kbd-chip text-[10px] font-medium"
+                                style={{
+                                  color: 'var(--ok)',
+                                  background: 'rgba(16, 185, 129, 0.14)',
+                                  borderColor: 'rgba(16, 185, 129, 0.32)',
+                                }}
+                              >
+                                当前版本
+                              </span>
+                            )}
+                            {isPendingUpgrade && !isLatest && (
+                              <span
+                                className="kbd-chip text-[10px]"
+                                style={{
+                                  color: 'var(--brand)',
+                                  borderColor: 'rgba(99, 102, 241, 0.32)',
+                                }}
+                              >
+                                新版本
+                              </span>
+                            )}
+                          </div>
+                          {entry.date && (
+                            <span
+                              className="font-mono text-[11px] shrink-0"
+                              style={{ color: 'var(--ink-subtle)' }}
+                            >
+                              {entry.date}
+                            </span>
+                          )}
+                        </div>
+
+                        <ul className="space-y-1.5">
+                          {entry.changes.map((chg, cIdx) => (
+                            <li
+                              key={cIdx}
+                              className="flex items-start gap-2 text-[11.5px] leading-relaxed"
+                              style={{ color: 'var(--ink)' }}
+                            >
+                              <span
+                                className="w-1.5 h-1.5 rounded-full mt-[7px] shrink-0"
+                                style={{
+                                  background: isPendingUpgrade ? 'var(--brand)' : 'var(--ink-subtle)',
+                                }}
+                              />
+                              <span>{chg}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div
+                className="flex items-center justify-between gap-2 pt-2 border-t shrink-0 flex-wrap"
+                style={{ borderColor: 'var(--glass-border)' }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {activeChangelog.homepage && (
+                    <a
+                      href={activeChangelog.homepage}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] hover:underline"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span>查看仓库源码</span>
+                    </a>
+                  )}
+                  {host.isAdmin &&
+                    activeChangelog.hasUpdate &&
+                    !activeChangelog.compatible &&
+                    activeChangelog.minOrbitVersion && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px]"
+                        style={{ color: 'var(--warn)' }}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>需 Orbit ≥ v{activeChangelog.minOrbitVersion}</span>
+                      </span>
+                    )}
+                </div>
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setChangelogItem(null)}
+                    className="h-8 px-3 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                    style={{ background: 'var(--pill-hover)' }}
+                  >
+                    关闭
+                  </button>
+                  {canUpgradeInline && (
+                    <button
+                      type="button"
+                      disabled={Boolean(batchProgress || installingKey)}
+                      onClick={() => {
+                        const target = activeChangelog;
+                        setChangelogItem(null);
+                        setConfirmItem(target);
+                      }}
+                      className="h-8 px-3.5 rounded-lg text-white font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all hover:brightness-110 disabled:opacity-50"
+                      style={{ background: 'var(--brand-solid)' }}
+                    >
+                      <ArrowUpCircle className="w-3.5 h-3.5" />
+                      <span>立即更新到 v{latestVer}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          );
+        })()}
+      </CenteredModal>
+
       {/* Install / Update Permission & Security Review Modal */}
       <CenteredModal
         open={Boolean(host.isAdmin && confirmItem)}
         onClose={() => !installingKey && setConfirmItem(null)}
         zIndexClass="z-[60]"
-        panelClassName="w-full max-w-md p-5 space-y-4 text-xs"
+        panelClassName="w-full max-w-md max-h-[86vh] overflow-y-auto p-5 space-y-4 text-xs"
       >
         {activeConfirm && (() => {
           const key = `${activeConfirm.sourceId}:${activeConfirm.id}`;
@@ -538,6 +1123,12 @@ export function PluginMarketplaceView({
           const isEsm = activeConfirm.renderMode === 'esm';
           const perms = activeConfirm.permissions || [];
           const proxyHosts = activeConfirm.proxyHosts || [];
+          const cleanLatestVer = normalizeVersion(activeConfirm.version);
+          const cleanInstalledVer = normalizeVersion(activeConfirm.installedVersion);
+          const upgradeEntries =
+            activeConfirm.installed && activeConfirm.hasUpdate
+              ? getUpgradeChangelogEntries(activeConfirm)
+              : [];
 
           return (
             <>
@@ -554,7 +1145,9 @@ export function PluginMarketplaceView({
                       {activeConfirm.hasUpdate ? '确认更新插件' : activeConfirm.installed ? '确认重新安装插件' : '确认安装社区插件'}
                     </h3>
                     <div className="text-[11px] font-mono truncate" style={{ color: 'var(--ink-muted)' }}>
-                      {activeConfirm.id} · v{activeConfirm.version}
+                      {activeConfirm.hasUpdate && cleanInstalledVer
+                        ? `${activeConfirm.id} · v${cleanInstalledVer} → v${cleanLatestVer}`
+                        : `${activeConfirm.id} · v${cleanLatestVer}`}
                     </div>
                   </div>
                 </div>
@@ -567,6 +1160,69 @@ export function PluginMarketplaceView({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
+              {activeConfirm.installed && activeConfirm.hasUpdate && upgradeEntries.length > 0 && (
+                <div
+                  className="p-3 rounded-xl space-y-2.5"
+                  style={{
+                    background: 'rgba(99, 102, 241, 0.09)',
+                    border: '1px solid rgba(99, 102, 241, 0.3)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="font-semibold text-xs inline-flex items-center gap-1.5"
+                      style={{ color: 'var(--brand)' }}
+                    >
+                      <History className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        本次更新日志
+                        {cleanInstalledVer
+                          ? ` (v${cleanInstalledVer} → v${cleanLatestVer})`
+                          : ` (v${cleanLatestVer})`}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-2.5 pr-1">
+                    {upgradeEntries.map((entry, idx) => (
+                      <div
+                        key={`${entry.version}-${idx}`}
+                        className={idx > 0 ? 'pt-2 border-t space-y-1' : 'space-y-1'}
+                        style={idx > 0 ? { borderColor: 'var(--glass-border)' } : undefined}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-[11px]">
+                            v{normalizeVersion(entry.version)}
+                          </span>
+                          {entry.date && (
+                            <span
+                              className="font-mono text-[10px]"
+                              style={{ color: 'var(--ink-subtle)' }}
+                            >
+                              {entry.date}
+                            </span>
+                          )}
+                        </div>
+                        <ul className="space-y-1">
+                          {entry.changes.map((chg, cIdx) => (
+                            <li
+                              key={cIdx}
+                              className="flex items-start gap-1.5 text-[11px] leading-relaxed"
+                              style={{ color: 'var(--ink)' }}
+                            >
+                              <span
+                                className="w-1 h-1 rounded-full mt-[7px] shrink-0"
+                                style={{ background: 'var(--brand)' }}
+                              />
+                              <span>{chg}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div
                 className="p-3 rounded-xl space-y-2"

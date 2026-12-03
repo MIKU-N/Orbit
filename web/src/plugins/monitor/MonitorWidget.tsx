@@ -1,3 +1,4 @@
+import { Maximize2 } from 'lucide-react';
 import type { MonitorConfig, MonitorMetricKey, SystemMetrics } from '../../types';
 import { WidgetSurface, formatBytes, formatSpeed } from '../../sdk/primitives';
 
@@ -206,8 +207,8 @@ export function MonitorWidget({
       onClick={() => {
         if (!layoutEditing) onOpenDetail();
       }}
-      cardClassName="@container rounded-2xl p-4 space-y-2.5 cursor-pointer min-h-[108px] flex flex-col justify-center"
-      plainClassName="@container px-2 py-2 space-y-2 cursor-pointer flex flex-col justify-center"
+      cardClassName="@container group/mon rounded-2xl p-4 space-y-2.5 cursor-pointer min-h-[108px] flex flex-col justify-center"
+      plainClassName="@container group/mon px-2 py-2 space-y-2 cursor-pointer flex flex-col justify-center"
     >
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
@@ -225,12 +226,23 @@ export function MonitorWidget({
             </span>
           )}
         </div>
-        {config.showNetSpeed && (
-          <div className="flex items-center gap-2.5 font-mono shrink-0" style={mutedStyle}>
-            <span>↑ {formatSpeed(metrics?.net_up_bps || 0)}</span>
-            <span>↓ {formatSpeed(metrics?.net_down_bps || 0)}</span>
-          </div>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {config.showNetSpeed && (
+            <div className="flex items-center gap-2.5 font-mono shrink-0" style={mutedStyle}>
+              <span>↑ {formatSpeed(metrics?.net_up_bps || 0)}</span>
+              <span>↓ {formatSpeed(metrics?.net_down_bps || 0)}</span>
+            </div>
+          )}
+          {!layoutEditing && (
+            <span
+              className="inline-flex items-center justify-center opacity-0 group-hover/mon:opacity-80 transition-opacity"
+              style={mutedStyle}
+              title="点击展开宿主机遥测大卡片"
+            >
+              <Maximize2 className="w-3 h-3" />
+            </span>
+          )}
+        </div>
       </div>
 
       <div className={`grid ${gridClass} gap-2 items-center text-xs`}>

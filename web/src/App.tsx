@@ -12,6 +12,7 @@ import { SettingsModal } from './core/SettingsModal';
 import { SetupWizard } from './core/SetupWizard';
 import { SlideDrawerHost } from './core/SlideDrawerHost';
 import { TopBar } from './core/TopBar';
+import { WidgetDetailModal } from './core/WidgetDetailModal';
 import { ZoneStatusPopover } from './core/ZoneStatusPopover';
 import { useFreeLayout } from './core/useFreeLayout';
 import { useOrbitWS } from './core/useOrbitWS';
@@ -32,6 +33,7 @@ import {
   resolveWidgets,
 } from './sdk/registry';
 import type {
+  ActiveWidgetDetail,
   HostAPI,
   PluginStyleOverride,
   PluginVisibilityOverride,
@@ -46,6 +48,7 @@ import type {
   ClipsMeta,
   FilesResponse,
   FreeLayoutMap,
+  MarketCatalogResponse,
   NetworkZone,
   PluginStateRecord,
   PublicConfig,
@@ -129,13 +132,13 @@ const DEFAULT_SETTINGS: UserSettings = {
     customFonts: [],
   },
   resourceCdn: DEFAULT_RESOURCE_CDN,
-  wallpaperMode: 'preset',
+  wallpaperMode: 'bing',
   wallpaperPreset: 0,
   wallpaperCustom: '',
   localWallpapers: [],
   localWallpaperRotate: false,
   localWallpaperIntervalMin: 15,
-  bingAuto: false,
+  bingAuto: true,
   enableTilt: true,
   enableAnimations: true,
   dockStyle: 'card',
@@ -286,6 +289,9 @@ export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [publicCfg, setPublicCfg] = useState<PublicConfig | null>(null);
   const [backendPlugins, setBackendPlugins] = useState<PluginStateRecord[]>([]);
+  const [marketCatalog, setMarketCatalog] = useState<MarketCatalogResponse | null>(null);
+  const [marketCatalogLoading, setMarketCatalogLoading] = useState(false);
+  const [marketCatalogError, setMarketCatalogError] = useState<string | null>(null);
   const [zone, setZone] = useState<NetworkZone>('lan');
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [systemTheme, setSystemTheme] = useState<'dark' | 'light'>(() =>
@@ -305,6 +311,7 @@ export function App() {
 
   const [activeGroupId, setActiveGroupId] = useState<number | 'all'>('all');
   const [activeDrawer, setActiveDrawer] = useState<string | null>(null);
+  const [activeWidgetDetail, setActiveWidgetDetail] = useState<ActiveWidgetDetail | null>(null);
   const [zonePanelOpen, setZonePanelOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -343,11 +350,17 @@ export function App() {
   const localFileIdsRef = useRef<Set<number>>(new Set());
   const selfPeerIdRef = useRef<string>('');
   const dismissedProgressKeysRef = useRef<Set<string>>(new Set());
+  const marketInFlightRef = useRef<{
+    promise: Promise<MarketCatalogResponse | null>;
+    wantError: boolean;
+  } | null>(null);
+  const marketReqSeqRef = useRef(0);
   const loadedRef = useRef({
     bookmarks: false,
     clips: false,
     files: false,
     bing: false,
+    market: false,
   });
 
   const initialShareMatch = window.location.pathname.match(/^\/s\/([A-Za-z0-9]+)$/);
@@ -455,7 +468,7 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workspaceReady, animationsEnabled]);
 
-  const appVersion = auth?.version || publicCfg?.version || '0.3.0';
+  const appVersion = auth?.version || publicCfg?.version || '0.3.1';
 
   const siteConfig: SiteConfig = useMemo(() => {
     const serverCfg = auth?.site_config || publicCfg?.siteConfig;
@@ -608,8 +621,20 @@ export function App() {
     setAccountOpen(false);
     setZonePanelOpen(false);
     setActiveDrawer(null);
+    setActiveWidgetDetail(null);
     setSettingsTab(tab);
     setSettingsModalOpen(true);
+  }, []);
+
+  const openWidgetDetail = useCallback((target: ActiveWidgetDetail) => {
+    setAccountOpen(false);
+    setZonePanelOpen(false);
+    setActiveDrawer(null);
+    setActiveWidgetDetail(target);
+  }, []);
+
+  const closeWidgetDetail = useCallback(() => {
+    setActiveWidgetDetail(null);
   }, []);
 
   const refreshClips = useCallback(async () => {
@@ -667,17 +692,91 @@ export function App() {
     }
   }, [showToast]);
 
+  const fetchMarketCatalog = useCallback(
+    async (force = false, silent = false): Promise<MarketCatalogResponse | null> => {
+      if (!isAuthenticated) return null;
+      if (!force && marketInFlightRef.current) {
+        if (!silent) {
+          marketInFlightRef.current.wantError = true;
+        }
+        return marketInFlightRef.current.promise;
+      }
+
+      const seq = ++marketReqSeqRef.current;
+      setMarketCatalogLoading(true);
+      if (!silent) {
+        setMarketCatalogError(null);
+      }
+
+      const entry: {
+        promise: Promise<MarketCatalogResponse | null>;
+        wantError: boolean;
+      } = {
+        promise: Promise.resolve(null),
+        wantError: !silent,
+      };
+
+      const promise = api
+        .getMarketCatalog(force)
+        .then((res) => {
+          if (seq === marketReqSeqRef.current) {
+            setMarketCatalog(res);
+            setMarketCatalogError(null);
+          }
+          return res;
+        })
+        .catch((e) => {
+          if (seq === marketReqSeqRef.current && entry.wantError) {
+            setMarketCatalogError((e as Error).message || '拉取插件市场失败');
+          }
+          return null;
+        })
+        .finally(() => {
+          if (marketInFlightRef.current === entry) {
+            marketInFlightRef.current = null;
+          }
+          if (seq === marketReqSeqRef.current) {
+            setMarketCatalogLoading(false);
+          }
+        });
+
+      entry.promise = promise;
+      marketInFlightRef.current = entry;
+      return promise;
+    },
+    [isAuthenticated],
+  );
+
+  const refreshMarketCatalog = useCallback(
+    (force = false) => fetchMarketCatalog(force, false),
+    [fetchMarketCatalog],
+  );
+
+  const marketUpdateCount = useMemo(() => {
+    if (!isAdmin || !marketCatalog) return 0;
+    if (typeof marketCatalog.updateCount === 'number') {
+      return Math.max(0, marketCatalog.updateCount);
+    }
+    return (marketCatalog.plugins || []).filter((p) => p.hasUpdate).length;
+  }, [isAdmin, marketCatalog]);
+
   const loadWorkspace = useCallback(async () => {
     loadedRef.current = {
       bookmarks: false,
       clips: false,
       files: false,
       bing: false,
+      market: false,
     };
 
     const st = await api.authStatus();
 
     if (!st.authenticated) {
+      marketReqSeqRef.current += 1;
+      marketInFlightRef.current = null;
+      setMarketCatalog(null);
+      setMarketCatalogError(null);
+      setMarketCatalogLoading(false);
       try {
         const pub = await api.getPublicConfig();
         const pubPlugins = pub.plugins || [];
@@ -816,13 +915,15 @@ export function App() {
     [resolvedWidgets],
   );
 
-  // On-demand Monitor polling: only active when Monitor card is visible or Monitor settings tab is open
+  // On-demand Monitor polling: active when Monitor card is visible, detail modal is open, or Monitor settings tab is open
   const monitorActive =
     workspaceReady &&
     !showingSetupWizard &&
     canViewMonitor &&
     monitorEnabled &&
-    (monitorVisible || (settingsModalOpen && settingsTab === 'monitor'));
+    (monitorVisible ||
+      activeWidgetDetail?.pluginId === 'orbit.monitor' ||
+      (settingsModalOpen && (settingsTab === 'monitor' || settingsTab.startsWith('monitor:'))));
   const monitorRefreshSec = settings.monitorConfig?.refreshSeconds || 3;
   const monitorMount = settings.monitorConfig?.diskMount || '';
   useEffect(() => {
@@ -844,7 +945,7 @@ export function App() {
     isAuthenticated &&
     bookmarksEnabled &&
     (bookmarksVisible ||
-      (settingsModalOpen && settingsTab === 'bookmarks') ||
+      (settingsModalOpen && (settingsTab === 'bookmarks' || settingsTab.startsWith('bookmarks:'))) ||
       bookmarkModalOpen ||
       searchElevated);
   useEffect(() => {
@@ -889,6 +990,22 @@ export function App() {
       .then((res) => setBingItems(res.items || []))
       .catch(() => {});
   }, [workspaceReady, settings.wallpaperMode]);
+
+  // Background silent marketplace update check for admins (never toasts on offline errors)
+  useEffect(() => {
+    if (!isAuthenticated) {
+      marketReqSeqRef.current += 1;
+      marketInFlightRef.current = null;
+      setMarketCatalog(null);
+      setMarketCatalogError(null);
+      setMarketCatalogLoading(false);
+      loadedRef.current.market = false;
+      return;
+    }
+    if (!workspaceReady || !isAdmin || showingSetupWizard || loadedRef.current.market) return;
+    loadedRef.current.market = true;
+    void fetchMarketCatalog(false, true);
+  }, [fetchMarketCatalog, isAdmin, isAuthenticated, showingSetupWizard, workspaceReady]);
 
   const { peers, selfPeerId, wsConnected, p2pProgress, sendFileP2P } = useOrbitWS({
     enabled:
@@ -1151,6 +1268,7 @@ export function App() {
           if (id === 'orbit.clipboard' && activeDrawer === 'clipboard') setActiveDrawer(null);
           if (id === 'orbit.transfer' && activeDrawer === 'files') setActiveDrawer(null);
           if (id === 'orbit.bookmarks') setBookmarkModalOpen(false);
+          setActiveWidgetDetail((cur) => (cur?.pluginId === id ? null : cur));
         }
       } catch (e) {
         showToast((e as Error).message || '更新组件状态失败', true);
@@ -1378,6 +1496,7 @@ export function App() {
       if (e.key === 'Escape') {
         setLayoutEditing(false);
         setActiveDrawer(null);
+        setActiveWidgetDetail(null);
         setZonePanelOpen(false);
         setAccountOpen(false);
         setSettingsModalOpen(false);
@@ -1386,7 +1505,7 @@ export function App() {
         setShareTarget(null);
         return;
       }
-      if (inInput || settingsModalOpen || authModalOpen) return;
+      if (inInput || settingsModalOpen || authModalOpen || activeWidgetDetail) return;
       if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -1443,7 +1562,7 @@ export function App() {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('click', onDocClick);
     };
-  }, [authModalOpen, isAuthenticated, promptGuestLogin, resolvedDrawers, settingsModalOpen, showingSetupWizard]);
+  }, [activeWidgetDetail, authModalOpen, isAuthenticated, promptGuestLogin, resolvedDrawers, settingsModalOpen, showingSetupWizard]);
 
   const cycleZone = useCallback(() => {
     const order: NetworkZone[] = ['lan', 'tailscale', 'wan'];
@@ -1571,6 +1690,7 @@ export function App() {
       return;
     }
     setActiveDrawer(null);
+    setActiveWidgetDetail(null);
     setLayoutEditing(true);
     showToast('拖动组件调整位置，拖边缘或右下角自由调整大小');
   }, [isGuest, showToast]);
@@ -1631,6 +1751,11 @@ export function App() {
     togglePlugin,
     savePluginConfig,
     updatePluginPolicy,
+    marketCatalog,
+    marketCatalogLoading,
+    marketCatalogError,
+    marketUpdateCount,
+    refreshMarketCatalog,
 
     activeDrawer,
     openDrawer: (drawerId) => {
@@ -1638,9 +1763,13 @@ export function App() {
       setZonePanelOpen(false);
       setActiveDrawer(drawerId);
     },
+    activeWidgetDetail,
+    openWidgetDetail,
+    closeWidgetDetail,
     settingsOpen: settingsModalOpen,
     settingsInitialTab: settingsTab,
     openSettings,
+    setActiveSettingsTab: setSettingsTab,
     closeSettings: () => setSettingsModalOpen(false),
     openLogin: () => {
       setAuthNotice(null);
@@ -1946,9 +2075,12 @@ export function App() {
     backgroundImage = `url("${settings.wallpaperCustom}")`;
   } else if (settings.wallpaperMode === 'local' && localWps.length > 0) {
     backgroundImage = `url("${localWps[0].url}")`;
-  } else if (settings.wallpaperMode === 'bing' && bingItems.length > 0) {
-    const item = bingItems[bingIdx % bingItems.length];
-    backgroundImage = `url("${item.url}")`;
+  } else if (settings.wallpaperMode === 'bing') {
+    const bingUrl =
+      bingItems.length > 0
+        ? bingItems[bingIdx % bingItems.length].url
+        : '/api/wallpaper/bing/image?idx=0';
+    backgroundImage = `url("${bingUrl}"), ${presetBg}`;
   }
 
   const blurPct = Math.max(0, Math.min(100, settings.glassBlur ?? 0));
@@ -2109,6 +2241,8 @@ export function App() {
                   <ExternalWidgetHost
                     manifest={rw.manifest}
                     record={rw.record}
+                    widget={rw.widget}
+                    widgetKey={rw.key}
                     title={label}
                     cardless={rw.cardless}
                   />
@@ -2140,6 +2274,7 @@ export function App() {
                   setZonePanelOpen(false);
                   setAccountOpen(false);
                   setSettingsModalOpen(false);
+                  setActiveWidgetDetail(null);
                   setActiveDrawer(null);
                   await loadWorkspace();
                 } catch (e) {
@@ -2151,6 +2286,8 @@ export function App() {
             <SettingsModal />
           </>
         )}
+
+        <WidgetDetailModal />
 
         <MobileCapsule
           onBeforeSelect={() => {

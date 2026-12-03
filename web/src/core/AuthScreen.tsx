@@ -329,7 +329,7 @@ export function AuthScreen({
     >
       <div
         className="wallpaper-layer"
-        style={{ backgroundImage: PRESET_WALLPAPERS[0].bg }}
+        style={{ backgroundImage: `url("/api/wallpaper/bing/image?idx=0"), ${PRESET_WALLPAPERS[0].bg}` }}
       />
       <div className="wallpaper-dim" />
       <div className="relative z-10 w-full max-w-sm glass-strong rounded-3xl p-6 space-y-4 pop-in">

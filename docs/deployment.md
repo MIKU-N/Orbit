@@ -97,8 +97,8 @@ docker run -d \
 从 [GitHub Releases](https://github.com/MIKU-N/Orbit/releases/latest) 下载对应平台文件：
 
 ```bash
-chmod +x orbit-v0.3.0-linux-amd64
-ORBIT_ADDR=:8080 ORBIT_DATA_DIR=./data ./orbit-v0.3.0-linux-amd64
+chmod +x orbit-v0.3.1-linux-amd64
+ORBIT_ADDR=:8080 ORBIT_DATA_DIR=./data ./orbit-v0.3.1-linux-amd64
 ```
 
 ---
@@ -133,7 +133,7 @@ make build
 | `ORBIT_TRUST_PROXY` | `true`（`prod` 默认 `false`） | 是否信任反代内网头部；外网公网 IP 降级与 Tailscale 反代中转均自动识别 |
 | `ORBIT_WAN_HOSTS` | 空 | 公网反代域名（逗号分隔，支持 `*.example.com`），匹配强制按 `wan` 限额 |
 | `ORBIT_TS_HOSTS` | 空 | 自定义直连 Tailscale 域名白名单（逗号分隔，仅用于非反代 Split-DNS 场景） |
-| `ORBIT_SITE_NAME` / `ORBIT_SITE_LOGO` | 空 | 默认自定义网站名称与 Logo URL（优先级低于网页端「设置中心 -> 外观字体」配置） |
+| `ORBIT_SITE_NAME` / `ORBIT_SITE_LOGO` | 空 | 默认自定义网站名称与 Logo URL（优先级低于网页端「设置中心 → 外观定制 → 站点品牌」配置） |
 | `ORBIT_ADMIN_USER` / `ORBIT_ADMIN_PASS` | 空 | 无用户时自动初始化管理员 |
 | `TZ` | `Asia/Shanghai` | 时区 |
 

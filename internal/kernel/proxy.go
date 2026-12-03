@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 var (
 	_, tailscaleProxyBypassCIDR, _ = net.ParseCIDR("100.64.0.0/10")
 	proxyPlaceholderRe             = regexp.MustCompile(`\{\{([^{}]+)\}\}`)
+	proxyNonWordRe                 = regexp.MustCompile(`[^0-9A-Za-z_]`)
 )
 
 // NewDirectLANTransport bypasses HTTP_PROXY/HTTPS_PROXY for private LAN,
@@ -242,6 +244,8 @@ func expandTemplate(tpl string, vars map[string]string) string {
 			switch strings.TrimSpace(transforms[i]) {
 			case "trim":
 				val = strings.TrimSpace(val)
+			case "word":
+				val = proxyNonWordRe.ReplaceAllString(val, "")
 			case "url":
 				val = url.QueryEscape(val)
 			case "md5":
@@ -272,7 +276,7 @@ func unmarshalScalar(raw json.RawMessage, out *string) error {
 	}
 	var num float64
 	if err := json.Unmarshal(raw, &num); err == nil {
-		*out = fmt.Sprintf("%g", num)
+		*out = strconv.FormatFloat(num, 'f', -1, 64)
 		return nil
 	}
 	var b bool
@@ -292,7 +296,7 @@ func toString(v any) (string, bool) {
 	case string:
 		return val, true
 	case float64:
-		return fmt.Sprintf("%g", val), true
+		return strconv.FormatFloat(val, 'f', -1, 64), true
 	case bool:
 		if val {
 			return "true", true

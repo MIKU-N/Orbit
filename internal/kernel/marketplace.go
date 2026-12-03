@@ -69,27 +69,35 @@ type MarketRegistry struct {
 	Plugins       []MarketPluginEntry `json:"plugins"`
 }
 
+type MarketChangelogEntry struct {
+	Version string   `json:"version"`
+	Date    string   `json:"date,omitempty"`
+	Changes []string `json:"changes,omitempty"`
+}
+
 type MarketPluginEntry struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Version         string   `json:"version"`
-	Description     string   `json:"description"`
-	Author          string   `json:"author"`
-	Icon            string   `json:"icon"`
-	Category        string   `json:"category"`
-	Tags            []string `json:"tags,omitempty"`
-	MinOrbitVersion string   `json:"minOrbitVersion,omitempty"`
-	RenderMode      string   `json:"renderMode,omitempty"`
-	Permissions     []string `json:"permissions,omitempty"`
-	ProxyHosts      []string `json:"proxyHosts,omitempty"`
-	HasConfigFields bool     `json:"hasConfigFields,omitempty"`
-	HasSecretFields bool     `json:"hasSecretFields,omitempty"`
-	DownloadPath    string   `json:"downloadPath,omitempty"`
-	DownloadURL     string   `json:"downloadUrl,omitempty"`
-	SHA256          string   `json:"sha256,omitempty"`
-	SizeBytes       int64    `json:"sizeBytes,omitempty"`
-	Homepage        string   `json:"homepage,omitempty"`
-	UpdatedAt       string   `json:"updatedAt,omitempty"`
+	ID              string                 `json:"id"`
+	Name            string                 `json:"name"`
+	Version         string                 `json:"version"`
+	Description     string                 `json:"description"`
+	Author          string                 `json:"author"`
+	Icon            string                 `json:"icon"`
+	Category        string                 `json:"category"`
+	Tags            []string               `json:"tags,omitempty"`
+	MinOrbitVersion string                 `json:"minOrbitVersion,omitempty"`
+	RenderMode      string                 `json:"renderMode,omitempty"`
+	Permissions     []string               `json:"permissions,omitempty"`
+	ProxyHosts      []string               `json:"proxyHosts,omitempty"`
+	HasConfigFields bool                   `json:"hasConfigFields,omitempty"`
+	HasSecretFields bool                   `json:"hasSecretFields,omitempty"`
+	DownloadPath    string                 `json:"downloadPath,omitempty"`
+	DownloadURL     string                 `json:"downloadUrl,omitempty"`
+	SHA256          string                 `json:"sha256,omitempty"`
+	SizeBytes       int64                  `json:"sizeBytes,omitempty"`
+	Homepage        string                 `json:"homepage,omitempty"`
+	UpdatedAt       string                 `json:"updatedAt,omitempty"`
+	ReleaseNotes    string                 `json:"releaseNotes,omitempty"`
+	Changelog       []MarketChangelogEntry `json:"changelog,omitempty"`
 }
 
 type MarketSourceStatus struct {
@@ -445,6 +453,66 @@ func (m *MarketplaceService) diskCachePath(sourceID string) string {
 	return filepath.Join(m.dataDir, "cache", "marketplace", sanitizeSourceID(sourceID, "src", 0)+".json")
 }
 
+func normalizeMarketPluginEntry(entry MarketPluginEntry) MarketPluginEntry {
+	entry.ID = strings.ToLower(strings.TrimSpace(entry.ID))
+	entry.Version = strings.TrimSpace(entry.Version)
+	entry.ReleaseNotes = strings.TrimSpace(entry.ReleaseNotes)
+
+	if len(entry.Changelog) > 0 {
+		cleanLog := make([]MarketChangelogEntry, 0, len(entry.Changelog))
+		for _, ce := range entry.Changelog {
+			ver := strings.TrimSpace(ce.Version)
+			date := strings.TrimSpace(ce.Date)
+			var changes []string
+			for _, line := range ce.Changes {
+				line = strings.TrimSpace(line)
+				if line != "" {
+					changes = append(changes, line)
+				}
+			}
+			if ver == "" && len(changes) == 0 {
+				continue
+			}
+			cleanLog = append(cleanLog, MarketChangelogEntry{
+				Version: ver,
+				Date:    date,
+				Changes: changes,
+			})
+		}
+		if len(cleanLog) > 0 {
+			entry.Changelog = cleanLog
+		} else {
+			entry.Changelog = nil
+		}
+	} else {
+		entry.Changelog = nil
+	}
+
+	if entry.ReleaseNotes == "" && len(entry.Changelog) > 0 {
+		for _, ce := range entry.Changelog {
+			if ce.Version != "" && entry.Version != "" && compareSemver(ce.Version, entry.Version) == 0 && len(ce.Changes) > 0 {
+				entry.ReleaseNotes = ce.Changes[0]
+				break
+			}
+		}
+		if entry.ReleaseNotes == "" && len(entry.Changelog[0].Changes) > 0 {
+			entry.ReleaseNotes = entry.Changelog[0].Changes[0]
+		}
+	}
+
+	return entry
+}
+
+func normalizeMarketRegistry(reg *MarketRegistry) {
+	if reg.Plugins == nil {
+		reg.Plugins = []MarketPluginEntry{}
+		return
+	}
+	for i := range reg.Plugins {
+		reg.Plugins[i] = normalizeMarketPluginEntry(reg.Plugins[i])
+	}
+}
+
 func (m *MarketplaceService) getCachedRegistry(sourceID string) (cachedMarketReg, bool) {
 	m.mu.RLock()
 	item, ok := m.cache[sourceID]
@@ -465,6 +533,7 @@ func (m *MarketplaceService) getCachedRegistry(sourceID string) (cachedMarketReg
 	if err := json.Unmarshal(raw, &reg); err != nil {
 		return cachedMarketReg{}, false
 	}
+	normalizeMarketRegistry(&reg)
 	item = cachedMarketReg{reg: reg, channel: "disk-cache", fetchedAt: st.ModTime()}
 	m.mu.Lock()
 	m.cache[sourceID] = item
@@ -508,9 +577,7 @@ func (k *Kernel) fetchMarketRegistry(ctx context.Context, src MarketSource, forc
 	if err := json.Unmarshal(raw, &reg); err != nil {
 		return MarketRegistry{}, channel, false, fmt.Errorf("解析 registry.json 失败: %w", err)
 	}
-	if reg.Plugins == nil {
-		reg.Plugins = []MarketPluginEntry{}
-	}
+	normalizeMarketRegistry(&reg)
 	k.market.saveCachedRegistry(src.ID, reg, channel)
 	return reg, channel, false, nil
 }
@@ -519,7 +586,8 @@ func (k *Kernel) fetchMarketRegistry(ctx context.Context, src MarketSource, forc
 // Returns -1 if a < b, 0 if equal, 1 if a > b.
 func compareSemver(a, b string) int {
 	parse := func(v string) []int {
-		v = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V"))
+		v = strings.TrimSpace(v)
+		v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
 		if idx := strings.IndexAny(v, "-+"); idx >= 0 {
 			v = v[:idx]
 		}
@@ -635,6 +703,7 @@ func (k *Kernel) handleMarketCatalog(w http.ResponseWriter, r *http.Request) {
 
 	statuses := make([]MarketSourceStatus, 0, len(sources))
 	items := make([]MarketCatalogItem, 0)
+	updateCount := 0
 
 	for _, src := range sources {
 		st := MarketSourceStatus{
@@ -671,7 +740,7 @@ func (k *Kernel) handleMarketCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 
 		for _, entry := range reg.Plugins {
-			entry.ID = strings.ToLower(strings.TrimSpace(entry.ID))
+			entry = normalizeMarketPluginEntry(entry)
 			if !plugin.IsValidPluginID(entry.ID) {
 				continue
 			}
@@ -681,6 +750,9 @@ func (k *Kernel) handleMarketCatalog(w http.ResponseWriter, r *http.Request) {
 				compatible = compareSemver(config.Version, entry.MinOrbitVersion) >= 0
 			}
 			hasUpdate := isInstalled && compareSemver(entry.Version, instVer) > 0
+			if hasUpdate {
+				updateCount++
+			}
 			items = append(items, MarketCatalogItem{
 				MarketPluginEntry: entry,
 				SourceID:          src.ID,
@@ -695,7 +767,7 @@ func (k *Kernel) handleMarketCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sort.Slice(items, func(i, j int) bool {
+	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].HasUpdate != items[j].HasUpdate {
 			return items[i].HasUpdate
 		}
@@ -704,8 +776,10 @@ func (k *Kernel) handleMarketCatalog(w http.ResponseWriter, r *http.Request) {
 
 	plugin.WriteJSON(w, http.StatusOK, map[string]any{
 		"orbitVersion":   config.Version,
+		"fetchedAt":      time.Now().UTC().Format(time.RFC3339),
 		"sources":        statuses,
 		"plugins":        items,
+		"updateCount":    updateCount,
 		"recommendedIds": RecommendedMarketPluginIDs,
 	})
 }

@@ -43,6 +43,8 @@ func (p *Plugin) Manifest() plugin.Manifest {
 				TabID:          "search",
 				Label:          "搜索设置",
 				Icon:           "search",
+				Group:          "workspace",
+				Order:          30,
 				SearchKeywords: []string{"搜索", "引擎", "默认", "默认搜索引擎", "仅图标", "快捷键", "图标", "google", "bing"},
 			},
 		},

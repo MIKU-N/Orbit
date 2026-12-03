@@ -73,6 +73,8 @@ export const bookmarksPlugin: OrbitPlugin = {
         tabId: 'bookmarks',
         label: '书签管理',
         icon: 'bookmark',
+        group: 'workspace',
+        order: 40,
         searchKeywords: ['书签', '分组', '浏览器', 'html', 'sun-panel', '导入', '批量删除', '编辑', '列表'],
       },
       searchProvider: {

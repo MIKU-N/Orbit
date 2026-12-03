@@ -583,7 +583,7 @@ export function SetupWizard({
     >
       <div
         className="wallpaper-layer"
-        style={{ backgroundImage: PRESET_WALLPAPERS[0].bg }}
+        style={{ backgroundImage: `url("/api/wallpaper/bing/image?idx=0"), ${PRESET_WALLPAPERS[0].bg}` }}
       />
       <div className="wallpaper-dim" />
 

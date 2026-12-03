@@ -46,6 +46,14 @@ export function applyCardPointerLocal(
   card.style.setProperty('--spot-r', `${spotRadius}px`);
   card.dataset.spotHover = 'true';
 
+  // Avoid 3D perspective warping on iframe host cards because Chromium rasterizes
+  // 3D-transformed iframes as bitmap textures, blurring inner text on hover.
+  const isIframeHost = card.dataset.iframeHost === 'true' || Boolean(card.querySelector('iframe'));
+  if (isIframeHost) {
+    card.style.transform = 'translateY(-2px)';
+    return;
+  }
+
   const rx = (normY - 0.5) * -5;
   const ry = (normX - 0.5) * 5;
   card.style.transform = `perspective(700px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-2px)`;

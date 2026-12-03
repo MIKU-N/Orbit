@@ -22,6 +22,7 @@ import type {
   ManagedAsset,
   MarketCatalogItem,
   MarketCatalogResponse,
+  MarketChangelogEntry,
   MarketMirrorMode,
   MarketSource,
   MarketSourceStatus,
@@ -38,6 +39,7 @@ import type {
   ResourceCdnMode,
   SearchProviderContrib,
   SettingsContrib,
+  SettingsSubItem,
   ShareScopes,
   SharingSpec,
   SiteConfig,
@@ -47,6 +49,9 @@ import type {
   User,
   UserSettings,
   WidgetContrib,
+  WidgetDetailSize,
+  WidgetDetailSpec,
+  WidgetDetailTrigger,
 } from '../types';
 
 export type {
@@ -70,6 +75,7 @@ export type {
   ManagedAsset,
   MarketCatalogItem,
   MarketCatalogResponse,
+  MarketChangelogEntry,
   MarketMirrorMode,
   MarketSource,
   MarketSourceStatus,
@@ -86,6 +92,7 @@ export type {
   ResourceCdnMode,
   SearchProviderContrib,
   SettingsContrib,
+  SettingsSubItem,
   ShareScopes,
   SharingSpec,
   SiteConfig,
@@ -96,6 +103,9 @@ export type {
   User,
   UserSettings,
   WidgetContrib,
+  WidgetDetailSize,
+  WidgetDetailSpec,
+  WidgetDetailTrigger,
 };
 
 export interface SearchSuggestion {
@@ -117,6 +127,21 @@ export interface WidgetProps {
   layoutKey: string;
 }
 
+export interface WidgetDetailProps extends WidgetProps {
+  payload?: unknown;
+  onClose: () => void;
+}
+
+export interface ActiveWidgetDetail {
+  widgetKey: string;
+  pluginId: string;
+  widgetId: string;
+  title?: string;
+  subtitle?: string;
+  size?: WidgetDetailSize;
+  payload?: unknown;
+}
+
 export interface DrawerProps {
   drawer: DrawerContrib;
   manifest: PluginManifest;
@@ -127,6 +152,8 @@ export interface DrawerProps {
 export interface SettingsPanelProps {
   manifest: PluginManifest;
   record: PluginStateRecord;
+  activeSubTab?: string;
+  onSelectSubTab?: (subId: string) => void;
   searchQuery?: string;
   highlightSection?: string | null;
 }
@@ -135,6 +162,7 @@ export interface OrbitPlugin {
   id: string;
   manifest: PluginManifest;
   widgets?: Record<string, React.ComponentType<WidgetProps>>;
+  widgetDetails?: Record<string, React.ComponentType<WidgetDetailProps>>;
   drawers?: Record<string, React.ComponentType<DrawerProps>>;
   settingsPanel?: React.ComponentType<SettingsPanelProps>;
   searchProvider?: (query: string, host: HostAPI) => SearchSuggestion[];
@@ -151,6 +179,7 @@ export interface ResolvedWidget {
   cardless: boolean;
   guestReadonly: boolean;
   Component?: React.ComponentType<WidgetProps>;
+  DetailComponent?: React.ComponentType<WidgetDetailProps>;
 }
 
 export interface ResolvedDrawer {
@@ -168,6 +197,11 @@ export interface ResolvedSettingsTab {
   pluginId: string;
   label: string;
   icon: string;
+  group?: string;
+  groupLabel?: string;
+  groupIcon?: string;
+  order?: number;
+  children?: SettingsSubItem[];
   searchKeywords: string[];
   manifest: PluginManifest;
   record: PluginStateRecord;
@@ -228,11 +262,21 @@ export interface HostAPI {
     patch: { visibility?: PluginVisibilityOverride; style?: PluginStyleOverride },
   ) => Promise<void>;
 
+  marketCatalog: MarketCatalogResponse | null;
+  marketCatalogLoading: boolean;
+  marketCatalogError: string | null;
+  marketUpdateCount: number;
+  refreshMarketCatalog: (force?: boolean) => Promise<MarketCatalogResponse | null>;
+
   activeDrawer: string | null;
   openDrawer: (drawerId: string | null) => void;
+  activeWidgetDetail: ActiveWidgetDetail | null;
+  openWidgetDetail: (target: ActiveWidgetDetail) => void;
+  closeWidgetDetail: () => void;
   settingsOpen: boolean;
   settingsInitialTab: string | null;
   openSettings: (tabId?: string) => void;
+  setActiveSettingsTab: (tabId: string) => void;
   closeSettings: () => void;
   openLogin: () => void;
   promptGuestLogin: (msg: string) => void;

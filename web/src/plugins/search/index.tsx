@@ -78,6 +78,8 @@ export const searchPlugin: OrbitPlugin = {
         tabId: 'search',
         label: '搜索设置',
         icon: 'search',
+        group: 'workspace',
+        order: 30,
         searchKeywords: ['引擎', '默认', '默认搜索引擎', 'google', 'bing', '图标', '仅图标', '搜索栏'],
       },
     },

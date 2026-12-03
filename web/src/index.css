@@ -511,12 +511,17 @@ html.orbit-theme-fade .orbit-shell select {
 /* Unified Specular Spotlight + 5-degree Micro-Tilt / Base Hover Lift */
 .motion-card {
   position: relative;
+  isolation: isolate;
   overflow: hidden;
   will-change: transform;
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
               border-color 180ms ease,
               box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
               opacity 180ms ease;
+}
+
+.motion-card[data-iframe-host='true'] {
+  will-change: auto;
 }
 
 .motion-card::before {
@@ -530,18 +535,26 @@ html.orbit-theme-fade .orbit-shell select {
   transition: opacity 200ms ease;
   background: radial-gradient(
     var(--spot-r, 120px) circle at var(--mx, 50%) var(--my, 50%),
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.05) 42%,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 42%,
     transparent 72%
   );
 }
 
+.motion-card[data-iframe-host='true']::before {
+  z-index: 0;
+}
+
+.motion-card[data-iframe-host='true'] > * {
+  position: relative;
+  z-index: 1;
+}
+
 .orbit-shell[data-glass='light'] .motion-card::before {
-  mix-blend-mode: overlay;
   background: radial-gradient(
     var(--spot-r, 120px) circle at var(--mx, 50%) var(--my, 50%),
-    rgba(255, 255, 255, 0.5) 0%,
-    rgba(255, 255, 255, 0.16) 42%,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.09) 42%,
     transparent 72%
   );
 }

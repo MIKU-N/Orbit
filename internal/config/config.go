@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the current Orbit release version (overridable via -ldflags).
-var Version = "0.3.0"
+var Version = "0.3.1"
 
 // DefaultMaxClips is the default maximum number of clipboard items retained per user.
 const DefaultMaxClips = 200

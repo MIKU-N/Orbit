@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   Check,
   Download,
+  Eye,
+  EyeOff,
   Loader2,
   PackagePlus,
   Plug,
@@ -17,9 +20,9 @@ import {
 import { api } from '../api/client';
 import { useOrbitHost } from '../sdk/host';
 import { CenteredModal, OrbitSelect, getPluginIcon } from '../sdk/primitives';
-import { PluginMarketplaceView } from './PluginMarketplaceView';
+import { PluginMarketplaceView, type PendingMarketAction } from './PluginMarketplaceView';
 import type {
-  MarketCatalogResponse,
+  MarketCatalogItem,
   PluginManifest,
   PluginStateRecord,
   PluginStyleOverride,
@@ -29,8 +32,8 @@ import type {
 const SAMPLE_PING_MANIFEST: PluginManifest = {
   id: 'community.homelab-ping',
   name: '星轨探测 · 样式示例',
-  version: '2.1.0',
-  description: '官方示例扩展：直接引用 Orbit 官方插件 SDK（/api/sdk/orbit-plugin.{css,js}），集成内网代理探测、KV 持久化与昼夜/圆角/字体/追光动效全联动。',
+  version: '2.2.0',
+  description: '官方示例扩展：引用 Orbit 插件 SDK（/api/sdk/orbit-plugin.{css,js}），集成内网代理探测、KV 持久化、点击展开大卡片详情与昼夜/圆角/字体/追光动效全联动。',
   icon: 'activity',
   tier: 'community',
   source: 'external',
@@ -56,6 +59,13 @@ const SAMPLE_PING_MANIFEST: PluginManifest = {
         defaultW: 440,
         resizable: true,
         defaultVisible: true,
+        detail: {
+          enabled: true,
+          title: '星轨探测 · 详情大卡片',
+          subtitle: '实时延迟曲线、探测记录、响应预览与 KV 实时同步',
+          size: 'lg',
+          trigger: 'both',
+        },
       },
     ],
   },
@@ -404,11 +414,21 @@ const SAMPLE_PING_HTML = `<!doctype html>
         </div>
       </div>
 
+      <!-- Detail-only expanded diagnostics panel (visible in big card modal) -->
+      <div class="panel orbit-detail-only" style="display:flex;flex-direction:column;gap:8px">
+        <div class="row">
+          <span style="font-weight:600;font-size:11.5px">大卡片详情 · 响应载荷与探测记录</span>
+          <span class="badge brand" id="detailModeBadge">大卡片视图</span>
+        </div>
+        <div id="probeLogs" style="display:flex;flex-direction:column;gap:4px"></div>
+        <pre id="rawPreview" class="mono muted" style="margin:0;padding:8px 10px;border-radius:var(--radius-sm);background:var(--code-bg);border:1px solid var(--glass-border);font-size:10.5px;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all;">点击「探测」查看完整接口响应...</pre>
+      </div>
+
       <!-- KV note + status tag chips -->
       <div class="panel" style="display:flex;flex-direction:column;gap:8px">
         <div class="row">
           <span style="font-weight:600;font-size:11.5px">节点备注与标签 (KV)</span>
-          <span class="subtle" style="font-size:10.5px">用户隔离持久化</span>
+          <span class="subtle" style="font-size:10.5px">卡片与大卡片实时同步</span>
         </div>
         <div class="row-wrap" id="tagBar">
           <button type="button" class="chip" data-tag="核心节点">核心节点</button>
@@ -514,10 +534,28 @@ const SAMPLE_PING_HTML = `<!doctype html>
     const viewStyle = document.getElementById('viewStyle');
 
     const samples = [];
+    const probeHistory = [];
+    const probeLogsEl = document.getElementById('probeLogs');
+    const rawPreviewEl = document.getElementById('rawPreview');
     let okCount = 0;
     let totalCount = 0;
     let autoTimer = null;
     let selectedTags = [];
+
+    function renderProbeLogs() {
+      if (!probeLogsEl) return;
+      if (probeHistory.length === 0) {
+        probeLogsEl.innerHTML = '<div class="muted" style="font-size:11px">暂无探测记录</div>';
+        return;
+      }
+      probeLogsEl.innerHTML = probeHistory.slice(-6).reverse().map((item) => (
+        '<div class="row" style="padding:5px 8px;border-radius:var(--radius-sm);background:var(--code-bg);font-size:10.5px">' +
+          '<span class="mono">' + item.at + '</span>' +
+          '<span style="color:' + (item.ok ? 'var(--ok)' : 'var(--danger)') + '">' + (item.ok ? 'HTTP 200' : '失败') + '</span>' +
+          '<span class="mono muted">' + item.ms + ' ms · ' + item.size + '</span>' +
+        '</div>'
+      )).join('');
+    }
 
     function updateStyleReadout() {
       const cs = getComputedStyle(document.documentElement);
@@ -582,7 +620,13 @@ const SAMPLE_PING_HTML = `<!doctype html>
         kpiRate.textContent = rate + '%';
         kpiRate.style.color = rate >= 90 ? 'var(--ok)' : 'var(--warn)';
         const now = new Date();
-        lastAt.textContent = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0');
+        const atText = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0');
+        lastAt.textContent = atText;
+        probeHistory.push({ at: atText, ok: true, ms: ms, size: fmtSize(bytes) });
+        renderProbeLogs();
+        if (rawPreviewEl) {
+          try { rawPreviewEl.textContent = JSON.stringify(res, null, 2).slice(0, 1600); } catch (_) {}
+        }
         renderSparkline();
       } catch (e) {
         statusDot.className = 'dot err';
@@ -591,6 +635,10 @@ const SAMPLE_PING_HTML = `<!doctype html>
         const rate = Math.round((okCount / totalCount) * 100);
         kpiRate.textContent = rate + '%';
         kpiRate.style.color = 'var(--danger)';
+        const now = new Date();
+        const atText = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + ':' + String(now.getSeconds()).padStart(2, '0');
+        probeHistory.push({ at: atText, ok: false, ms: 0, size: '0 B' });
+        renderProbeLogs();
         if (!silent) sdk.toast('探测失败：' + (e.message || '未知错误'), true);
       } finally {
         probeSpinner.classList.add('hidden');
@@ -657,11 +705,19 @@ const SAMPLE_PING_HTML = `<!doctype html>
 
     sdk.onTheme((st) => {
       envTheme.textContent = st.theme === 'light' ? '白天' : '夜间';
-      envSurface.textContent = st.cardless ? '无卡片' : '卡片';
+      envSurface.textContent = st.view === 'detail' ? '大卡片' : st.cardless ? '无卡片' : '卡片';
       envZone.textContent = st.zone === 'lan' ? 'LAN' : st.zone === 'tailscale' ? 'TS' : 'WAN';
       envMotion.textContent = !st.animations ? '动画关闭' : st.spotlight ? '3D 追光开' : '仅基础动效';
       updateStyleReadout();
       requestAnimationFrame(() => sdk.reportHeight(rootEl));
+    });
+
+    sdk.onKvChange((chg) => {
+      if (chg.key === 'note' && typeof chg.value === 'string') noteEl.value = chg.value;
+      if (chg.key === 'tags' && Array.isArray(chg.value)) {
+        selectedTags = chg.value.filter((x) => typeof x === 'string');
+        renderTags();
+      }
     });
 
     sdk.observeHeight(rootEl);
@@ -717,6 +773,13 @@ const SAMPLE_ESM_MANIFEST: PluginManifest = {
         defaultW: 360,
         resizable: true,
         defaultVisible: true,
+        detail: {
+          enabled: true,
+          title: '原生 ESM 大卡片详情',
+          subtitle: '零 iframe 挂载 · 支持卡片与大卡片 KV 实时双向同步',
+          size: 'md',
+          trigger: 'both',
+        },
       },
     ],
   },
@@ -731,12 +794,13 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
   const render = (state) => {
     const isLight = state.theme === 'light';
     const cardless = Boolean(state.cardless);
+    const isDetail = state.view === 'detail';
     const motionLabel = !state.animations ? '动效关' : state.spotlight ? '追光开' : '基础动效';
     el.innerHTML = \`
-      <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;color:\${cardless ? 'var(--hero-ink)' : 'var(--ink)'};">
+      <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;color:\${cardless ? 'var(--hero-ink)' : 'var(--ink)'};">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <span style="font-weight:600;line-height:1.2;">原生 ESM 渲染</span>
-          <span class="kbd-chip">\${isLight ? '白天' : '夜间'} · \${cardless ? '无卡片' : '卡片'} · \${motionLabel}</span>
+          <span style="font-weight:600;line-height:1.2;">\${isDetail ? '原生 ESM 大卡片详情' : '原生 ESM 渲染'}</span>
+          <span class="kbd-chip">\${isLight ? '白天' : '夜间'} · \${isDetail ? '大卡片' : cardless ? '无卡片' : '卡片'} · \${motionLabel}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
@@ -749,9 +813,14 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
           </div>
           <div style="padding:8px;border-radius:var(--radius-sm);background:var(--pill-bg);border:1px solid var(--glass-border);text-align:center;">
             <div style="font-size:15px;font-weight:700;color:var(--warn);" class="font-mono">ESM</div>
-            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">宿主追光复用</div>
+            <div style="font-size:10px;color:\${cardless ? 'var(--hero-ink-muted)' : 'var(--ink-muted)'};">\${isDetail ? '已展开详情' : '点击可放大'}</div>
           </div>
         </div>
+        \${isDetail ? \`
+          <div style="padding:10px 12px;border-radius:var(--radius-lg);background:var(--code-bg);border:1px solid var(--glass-border);line-height:1.6;color:var(--ink-muted);">
+            当前运行在 <strong style="color:var(--ink);">大卡片详情视图 (ctx.isDetail === true)</strong>。在此处修改 KV 计数后，关闭弹窗即可看到桌面卡片已实时同步。
+          </div>
+        \` : ''}
         <div style="display:flex;align-items:center;gap:6px;">
           <button data-act="inc" style="flex:1;padding:6px 10px;border-radius:var(--radius-sm);background:var(--brand-solid);color:#fff;font-weight:500;line-height:1.2;cursor:pointer;">+1 并持久化</button>
           <button data-act="reset" style="padding:6px 10px;border-radius:var(--radius-sm);background:var(--pill-hover);color:var(--ink);border:1px solid var(--glass-border);line-height:1.2;cursor:pointer;">归零</button>
@@ -773,6 +842,7 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
   let current = {
     theme: ctx.theme,
     cardless: ctx.cardless,
+    view: ctx.view || 'card',
     animations: ctx.animations !== false,
     spotlight: Boolean(ctx.spotlight),
   };
@@ -780,8 +850,11 @@ const SAMPLE_ESM_SOURCE = `export function mount(el, ctx) {
   ctx.kv.get('count').then((r) => {
     if (r && r.found && typeof r.value === 'number') { count = r.value; render(current); }
   }).catch(() => {});
-  const off = ctx.onThemeChange((next) => { current = next; render(current); });
-  return () => { off?.(); };
+  const offTheme = ctx.onThemeChange((next) => { current = next; render(current); });
+  const offKv = ctx.onKvChange?.((chg) => {
+    if (chg.key === 'count' && typeof chg.value === 'number') { count = chg.value; render(current); }
+  });
+  return () => { offTheme?.(); offKv?.(); };
 }`;
 
 interface PolicyDraft {
@@ -820,15 +893,40 @@ function roleLabel(role: 'public' | 'user' | 'admin'): string {
   return '仅登录';
 }
 
-export function PluginCenterPanel({ highlightSection }: { highlightSection?: string | null }) {
+function cleanVer(v?: string): string {
+  return (v || '').trim().replace(/^[vV]/, '');
+}
+
+export interface PluginCenterPanelProps {
+  view?: 'installed' | 'market';
+  onViewChange?: (next: 'installed' | 'market') => void;
+  highlightSection?: string | null;
+}
+
+export function PluginCenterPanel({
+  view,
+  onViewChange,
+  highlightSection,
+}: PluginCenterPanelProps) {
   const host = useOrbitHost();
   const zipInputRef = useRef<HTMLInputElement>(null);
-  const [activeTab, setActiveTab] = useState<'installed' | 'market'>(
+  const marketAutoFetchedRef = useRef(false);
+  const [internalTab, setInternalTab] = useState<'installed' | 'market'>(
     highlightSection === 'sec-plugins-market' ? 'market' : 'installed',
   );
-  const [marketCatalog, setMarketCatalog] = useState<MarketCatalogResponse | null>(null);
-  const [marketLoading, setMarketLoading] = useState(false);
-  const [marketError, setMarketError] = useState<string | null>(null);
+  const activeTab = view ?? internalTab;
+  const setActiveTab = useCallback(
+    (next: 'installed' | 'market') => {
+      if (onViewChange) {
+        onViewChange(next);
+      } else {
+        setInternalTab(next);
+      }
+    },
+    [onViewChange],
+  );
+  const [marketUpdatesOnly, setMarketUpdatesOnly] = useState(false);
+  const [pendingMarketAction, setPendingMarketAction] = useState<PendingMarketAction | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
   const [installingZip, setInstallingZip] = useState(false);
@@ -840,6 +938,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
   const [editingCfgId, setEditingCfgId] = useState<string | null>(null);
   const [cachedCfgRec, setCachedCfgRec] = useState<PluginStateRecord | null>(null);
   const [cfgDraft, setCfgDraft] = useState<Record<string, unknown>>({});
+  const [revealedSecretKeys, setRevealedSecretKeys] = useState<Record<string, boolean>>({});
 
   const [editingPolicyId, setEditingPolicyId] = useState<string | null>(null);
   const [cachedPolicyRec, setCachedPolicyRec] = useState<PluginStateRecord | null>(null);
@@ -877,28 +976,74 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
     ) {
       setActiveTab('installed');
     }
-  }, [highlightSection]);
+  }, [highlightSection, setActiveTab]);
 
-  const fetchMarketCatalog = useCallback(async (force = false) => {
-    setMarketLoading(true);
-    setMarketError(null);
-    try {
-      const res = await api.getMarketCatalog(force);
-      setMarketCatalog(res);
-    } catch (e) {
-      setMarketError((e as Error).message || '拉取插件市场失败');
-    } finally {
-      setMarketLoading(false);
-    }
-  }, []);
+  const {
+    marketCatalog,
+    marketCatalogLoading,
+    marketCatalogError,
+    marketUpdateCount,
+    refreshMarketCatalog,
+  } = host;
+
+  const handleRefreshMarket = useCallback(
+    async (force = false) => {
+      await refreshMarketCatalog(force);
+    },
+    [refreshMarketCatalog],
+  );
 
   useEffect(() => {
-    if (activeTab === 'market' && !marketCatalog && !marketLoading) {
-      void fetchMarketCatalog(false);
+    if (
+      activeTab === 'market' &&
+      !marketCatalog &&
+      !marketCatalogLoading &&
+      !marketAutoFetchedRef.current
+    ) {
+      marketAutoFetchedRef.current = true;
+      void refreshMarketCatalog(false);
     }
-  }, [activeTab, fetchMarketCatalog, marketCatalog, marketLoading]);
+  }, [activeTab, marketCatalog, marketCatalogLoading, refreshMarketCatalog]);
 
-  const marketUpdateCount = (marketCatalog?.plugins || []).filter((p) => p.hasUpdate).length;
+  const marketItemById = useMemo(() => {
+    const map = new Map<string, MarketCatalogItem>();
+    for (const item of marketCatalog?.plugins || []) {
+      const existing = map.get(item.id);
+      if (!existing || (!existing.hasUpdate && item.hasUpdate)) {
+        map.set(item.id, item);
+      }
+    }
+    return map;
+  }, [marketCatalog]);
+
+  const updatableMarketItems = useMemo(
+    () => (marketCatalog?.plugins || []).filter((p) => p.hasUpdate),
+    [marketCatalog],
+  );
+
+  const openMarketUpdates = useCallback(() => {
+    setMarketUpdatesOnly(true);
+    setActiveTab('market');
+  }, [setActiveTab]);
+
+  const openMarketForItem = useCallback(
+    (item: MarketCatalogItem, type: 'upgrade' | 'changelog') => {
+      setMarketUpdatesOnly(false);
+      setPendingMarketAction({ type, item });
+      setActiveTab('market');
+    },
+    [setActiveTab],
+  );
+
+  const consumePendingMarketAction = useCallback(() => {
+    setPendingMarketAction(null);
+  }, []);
+
+  const syncMarketIfLoaded = useCallback(async () => {
+    if (host.isAdmin && marketCatalog) {
+      await refreshMarketCatalog(false);
+    }
+  }, [host.isAdmin, marketCatalog, refreshMarketCatalog]);
 
   const handleToggle = async (rec: PluginStateRecord) => {
     if (!host.isAdmin) {
@@ -970,12 +1115,14 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
       }
     }
     setCfgDraft(base);
+    setRevealedSecretKeys({});
     setCachedCfgRec(rec);
     setEditingCfgId(rec.manifest.id);
   };
 
   const closeCfgModal = () => {
     setEditingCfgId(null);
+    setRevealedSecretKeys({});
   };
 
   const handleSaveConfig = async (id: string) => {
@@ -993,6 +1140,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
     try {
       const res = await api.installExternalPluginZip(file);
       await host.refreshPlugins();
+      void syncMarketIfLoaded();
       host.toast(`已安装：${res.manifest.name}`);
     } catch (e) {
       host.toast((e as Error).message || '安装失败', true);
@@ -1014,6 +1162,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
         },
       });
       await host.refreshPlugins();
+      void syncMarketIfLoaded();
       host.toast(`已安装示例组件「${SAMPLE_PING_MANIFEST.name}」`);
     } catch (e) {
       host.toast((e as Error).message || '安装示例失败', true);
@@ -1037,6 +1186,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
         [parsed.external?.entry || 'widget.html']: customHtml,
       });
       await host.refreshPlugins();
+      void syncMarketIfLoaded();
       setShowCustomForm(false);
       setCustomManifestJson('');
       setCustomHtml('');
@@ -1051,6 +1201,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
     try {
       await api.uninstallPlugin(rec.manifest.id);
       await host.refreshPlugins();
+      void syncMarketIfLoaded();
       host.toast(`已卸载：${rec.manifest.name}`);
     } catch (e) {
       host.toast((e as Error).message || '卸载失败', true);
@@ -1077,6 +1228,7 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
     try {
       await api.reloadExternalPlugins();
       await host.refreshPlugins();
+      void syncMarketIfLoaded();
       host.toast('已重载外部组件目录');
     } catch (e) {
       host.toast((e as Error).message || '重载失败', true);
@@ -1093,14 +1245,25 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
     const canUninstall = !isCore;
     const fields = m.external?.configFields || [];
     const effRole = effectiveMinRole(rec);
+    const marketItem = !isCore ? marketItemById.get(m.id) : undefined;
+    const hasMarketUpdate = Boolean(host.isAdmin && marketItem?.hasUpdate);
+    const hasMarketChangelog = Boolean(
+      marketItem &&
+        ((marketItem.changelog && marketItem.changelog.length > 0) ||
+          marketItem.releaseNotes?.trim()),
+    );
+    const latestMarketVer = marketItem ? cleanVer(marketItem.version) : '';
 
     return (
       <div
         key={m.id}
         className="p-3 rounded-xl"
-        style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+        style={{
+          background: 'var(--pill-bg)',
+          border: `1px solid ${hasMarketUpdate ? 'rgba(99, 102, 241, 0.38)' : 'var(--glass-border)'}`,
+        }}
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
@@ -1111,6 +1274,31 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-medium text-xs leading-snug">{m.name}</span>
+                {!isCore && m.version && (
+                  <span className="kbd-chip font-mono text-[10px]">v{cleanVer(m.version)}</span>
+                )}
+                {hasMarketUpdate && marketItem && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openMarketForItem(marketItem, hasMarketChangelog ? 'changelog' : 'upgrade')
+                    }
+                    className="kbd-chip font-mono font-medium inline-flex items-center gap-1 cursor-pointer transition-all hover:brightness-110"
+                    style={{
+                      color: 'var(--brand)',
+                      borderColor: 'rgba(99, 102, 241, 0.42)',
+                      background: 'rgba(99, 102, 241, 0.16)',
+                    }}
+                    title={
+                      hasMarketChangelog
+                        ? `查看 v${latestMarketVer} 更新日志`
+                        : `前往更新至 v${latestMarketVer}`
+                    }
+                  >
+                    <ArrowUpCircle className="w-2.5 h-2.5 shrink-0" />
+                    <span>可更新 v{latestMarketVer}</span>
+                  </button>
+                )}
                 {isOfficialBadge && (
                   <span
                     className="kbd-chip font-medium"
@@ -1148,7 +1336,19 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+            {hasMarketUpdate && marketItem && (
+              <button
+                type="button"
+                onClick={() => openMarketForItem(marketItem, 'upgrade')}
+                className="h-7 px-2.5 rounded-lg inline-flex items-center justify-center gap-1 leading-none font-medium text-white cursor-pointer transition-all hover:brightness-110 active:scale-95"
+                style={{ background: 'var(--brand-solid)' }}
+                title={`升级至 v${latestMarketVer}`}
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                <span>更新</span>
+              </button>
+            )}
             {host.isAdmin && (
               <button
                 type="button"
@@ -1224,57 +1424,83 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
 
   return (
     <div className="space-y-4">
-      <div
-        className="flex items-center justify-between gap-2 pb-3 border-b flex-wrap"
-        style={{ borderColor: 'var(--glass-border)' }}
-      >
+      {view ? (
         <div
-          className="inline-flex items-center p-0.5 rounded-xl gap-0.5"
-          style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+          className="flex items-center justify-between gap-2 pb-3 border-b flex-wrap"
+          style={{ borderColor: 'var(--glass-border)' }}
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab('installed')}
-            className="h-7 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
-            style={
-              activeTab === 'installed'
-                ? { background: 'var(--brand-solid)', color: '#fff' }
-                : { color: 'var(--ink-muted)' }
-            }
-          >
-            <Plug className="w-3.5 h-3.5" />
-            <span>已安装 ({corePlugins.length + communityPlugins.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('market')}
-            className="h-7 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
-            style={
-              activeTab === 'market'
-                ? { background: 'var(--brand-solid)', color: '#fff' }
-                : { color: 'var(--ink-muted)' }
-            }
-          >
-            <Store className="w-3.5 h-3.5" />
-            <span>插件市场</span>
-            {marketUpdateCount > 0 && (
-              <span
-                className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none"
-                style={{
-                  background: activeTab === 'market' ? 'rgba(255,255,255,0.22)' : 'rgba(99,102,241,0.2)',
-                  color: activeTab === 'market' ? '#fff' : 'var(--brand)',
-                }}
-              >
-                {marketUpdateCount}
+          <div className="flex items-center gap-2">
+            {activeTab === 'market' ? (
+              <Store className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
+            ) : (
+              <Plug className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
+            )}
+            <span className="font-semibold text-sm leading-none">
+              {activeTab === 'market' ? '插件市场' : '已安装组件'}
+            </span>
+            {activeTab === 'installed' && (
+              <span className="kbd-chip font-mono text-[10px]">
+                {corePlugins.length + communityPlugins.length}
               </span>
             )}
-          </button>
+          </div>
+          <span className="text-[11px]" style={{ color: 'var(--ink-subtle)' }}>
+            {activeTab === 'market' ? 'GitHub 仓库源 · SHA-256 校验安装' : '支持 .zip 热安装与权限隔离'}
+          </span>
         </div>
+      ) : (
+        <div
+          className="flex items-center justify-between gap-2 pb-3 border-b flex-wrap"
+          style={{ borderColor: 'var(--glass-border)' }}
+        >
+          <div
+            className="inline-flex items-center p-0.5 rounded-xl gap-0.5"
+            style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('installed')}
+              className="h-7 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
+              style={
+                activeTab === 'installed'
+                  ? { background: 'var(--brand-solid)', color: '#fff' }
+                  : { color: 'var(--ink-muted)' }
+              }
+            >
+              <Plug className="w-3.5 h-3.5" />
+              <span>已安装 ({corePlugins.length + communityPlugins.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('market')}
+              className="h-7 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
+              style={
+                activeTab === 'market'
+                  ? { background: 'var(--brand-solid)', color: '#fff' }
+                  : { color: 'var(--ink-muted)' }
+              }
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>插件市场</span>
+              {marketUpdateCount > 0 && (
+                <span
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none"
+                  style={{
+                    background: activeTab === 'market' ? 'rgba(255,255,255,0.22)' : 'rgba(99,102,241,0.2)',
+                    color: activeTab === 'market' ? '#fff' : 'var(--brand)',
+                  }}
+                >
+                  {marketUpdateCount}
+                </span>
+              )}
+            </button>
+          </div>
 
-        <span className="text-[11px]" style={{ color: 'var(--ink-subtle)' }}>
-          {activeTab === 'market' ? 'GitHub 仓库源 · SHA-256 校验安装' : '支持 .zip 热安装与权限隔离'}
-        </span>
-      </div>
+          <span className="text-[11px]" style={{ color: 'var(--ink-subtle)' }}>
+            {activeTab === 'market' ? 'GitHub 仓库源 · SHA-256 校验安装' : '支持 .zip 热安装与权限隔离'}
+          </span>
+        </div>
+      )}
 
       {activeTab === 'market' ? (
         <section
@@ -1287,12 +1513,16 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
         >
           <PluginMarketplaceView
             catalog={marketCatalog}
-            loading={marketLoading}
-            error={marketError}
-            onRefresh={fetchMarketCatalog}
+            loading={marketCatalogLoading}
+            error={marketCatalogError}
+            updatesOnly={marketUpdatesOnly}
+            onUpdatesOnlyChange={setMarketUpdatesOnly}
+            pendingAction={pendingMarketAction}
+            onConsumePendingAction={consumePendingMarketAction}
+            onRefresh={handleRefreshMarket}
             onInstalled={async () => {
               await host.refreshPlugins();
-              await fetchMarketCatalog(false);
+              await refreshMarketCatalog(false);
             }}
             onOpenInstalledConfig={(pluginId) => {
               const found = host.plugins.find((p) => p.manifest.id === pluginId);
@@ -1304,6 +1534,47 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
         </section>
       ) : (
       <>
+      {host.isAdmin && marketUpdateCount > 0 && (
+        <div
+          className="px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 flex-wrap"
+          style={{
+            background: 'rgba(99, 102, 241, 0.11)',
+            border: '1px solid rgba(99, 102, 241, 0.34)',
+          }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+              style={{ background: 'rgba(99, 102, 241, 0.18)', color: 'var(--brand)' }}
+            >
+              <ArrowUpCircle className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="font-semibold text-xs leading-snug">
+                发现 {marketUpdateCount} 个社区插件有新版本可用
+              </div>
+              {updatableMarketItems.length > 0 && (
+                <div className="text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>
+                  {updatableMarketItems
+                    .slice(0, 3)
+                    .map((p) => `${p.name} v${cleanVer(p.version)}`)
+                    .join(' · ')}
+                  {updatableMarketItems.length > 3 ? ` 等 ${updatableMarketItems.length} 项` : ''}
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openMarketUpdates}
+            className="h-7 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-medium text-white shrink-0 cursor-pointer transition-all hover:brightness-110 active:scale-95"
+            style={{ background: 'var(--brand-solid)' }}
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5" />
+            <span>查看更新</span>
+          </button>
+        </div>
+      )}
       <section
         data-section="sec-plugins-builtin"
         className="space-y-3"
@@ -1735,20 +2006,62 @@ export function PluginCenterPanel({ highlightSection }: { highlightSection?: str
                         <label className="block" style={{ color: 'var(--ink-muted)' }}>
                           {f.label}
                         </label>
-                        <input
-                          type={f.secret || f.type === 'password' ? 'password' : 'text'}
-                          value={String(cfgDraft[f.key] ?? '')}
-                          placeholder={f.placeholder || ''}
-                          onChange={(e) =>
-                            setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
-                          }
-                          className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
-                          style={{
-                            background: 'var(--input-bg)',
-                            border: '1px solid var(--glass-border)',
-                            color: 'var(--ink)',
-                          }}
-                        />
+                        {f.secret || f.type === 'password' ? (
+                          <div className="relative flex items-center">
+                            <input
+                              type={revealedSecretKeys[f.key] ? 'text' : 'password'}
+                              autoComplete="new-password"
+                              spellCheck={false}
+                              value={String(cfgDraft[f.key] ?? '')}
+                              placeholder={f.placeholder || ''}
+                              onChange={(e) =>
+                                setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
+                              }
+                              className="w-full h-8 pl-2.5 pr-8 rounded-lg font-mono focus:outline-none"
+                              style={{
+                                background: 'var(--input-bg)',
+                                border: '1px solid var(--glass-border)',
+                                color: 'var(--ink)',
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevealedSecretKeys((prev) => ({
+                                  ...prev,
+                                  [f.key]: !prev[f.key],
+                                }))
+                              }
+                              className="absolute right-1.5 p-1 rounded-md opacity-70 hover:opacity-100 orbit-hover cursor-pointer"
+                              style={{ color: 'var(--ink-muted)' }}
+                              title={revealedSecretKeys[f.key] ? '隐藏' : '显示明文以便核对'}
+                              aria-label={revealedSecretKeys[f.key] ? '隐藏' : '显示'}
+                            >
+                              {revealedSecretKeys[f.key] ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={String(cfgDraft[f.key] ?? '')}
+                            placeholder={f.placeholder || ''}
+                            onChange={(e) =>
+                              setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
+                            }
+                            className="w-full h-8 px-2.5 rounded-lg font-mono focus:outline-none"
+                            style={{
+                              background: 'var(--input-bg)',
+                              border: '1px solid var(--glass-border)',
+                              color: 'var(--ink)',
+                            }}
+                          />
+                        )}
                       </>
                     )}
                   </div>

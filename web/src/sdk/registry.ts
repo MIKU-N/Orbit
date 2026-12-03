@@ -147,6 +147,7 @@ export function resolveWidgets(
         cardless,
         guestReadonly: isGuest && m.access.guest.mode === 'readonly',
         Component: code?.widgets?.[w.id],
+        DetailComponent: code?.widgetDetails?.[w.id],
       });
     }
   }
@@ -216,6 +217,11 @@ export function resolveSettingsTabs(
       pluginId: rec.manifest.id,
       label: s.label,
       icon: s.icon,
+      group: s.group,
+      groupLabel: s.groupLabel,
+      groupIcon: s.groupIcon,
+      order: s.order,
+      children: s.children,
       searchKeywords: s.searchKeywords || [s.label, rec.manifest.name],
       manifest: rec.manifest,
       record: rec,

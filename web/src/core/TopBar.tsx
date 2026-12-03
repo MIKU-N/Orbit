@@ -31,6 +31,7 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
   const host = useOrbitHost();
   const {
     isGuest,
+    isAdmin,
     zone,
     layoutEditing,
     setLayoutEditing,
@@ -46,7 +47,9 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
     siteConfig,
     effectiveSiteName,
     effectiveSiteLogo,
+    marketUpdateCount,
   } = host;
+  const pluginUpdates = isAdmin && marketUpdateCount > 0 ? marketUpdateCount : 0;
 
   const [addCardOpen, setAddCardOpen] = useState(false);
   const [brandLogoErr, setBrandLogoErr] = useState(false);
@@ -196,15 +199,30 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
               <span>登录</span>
             </button>
           ) : (
-            <button
-              id="accountTrigger"
-              type="button"
-              onClick={onToggleAccount}
-              className="rounded-full h-9 w-9 p-0 border-0 overflow-hidden block ring-1 ring-[var(--glass-border)] hover:ring-[var(--glass-border-hover)] shadow-md cursor-pointer transition-transform active:scale-95"
-              title="账号与设置"
-            >
-              <UserAvatar user={user} sizeClass="w-full h-full" textClass="text-sm" />
-            </button>
+            <div className="relative shrink-0">
+              <button
+                id="accountTrigger"
+                type="button"
+                onClick={onToggleAccount}
+                className="rounded-full h-9 w-9 p-0 border-0 overflow-hidden block ring-1 ring-[var(--glass-border)] hover:ring-[var(--glass-border-hover)] shadow-md cursor-pointer transition-transform active:scale-95"
+                title={pluginUpdates > 0 ? `账号与设置（有 ${pluginUpdates} 个插件可更新）` : '账号与设置'}
+                aria-label={pluginUpdates > 0 ? `账号与设置，有 ${pluginUpdates} 个插件可更新` : '账号与设置'}
+              >
+                <UserAvatar user={user} sizeClass="w-full h-full" textClass="text-sm" />
+              </button>
+              {pluginUpdates > 0 && (
+                <span
+                  className="pointer-events-none absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9.5px] font-bold font-mono leading-none text-white flex items-center justify-center shadow-sm"
+                  style={{
+                    background: 'var(--brand-solid)',
+                    border: '1.5px solid rgba(var(--glass-strong-rgb), 0.92)',
+                  }}
+                  aria-hidden="true"
+                >
+                  {pluginUpdates > 99 ? '99+' : pluginUpdates}
+                </span>
+              )}
+            </div>
           )}
         </div>
       </header>
@@ -390,6 +408,15 @@ export function TopBar({ snap, onToggleSnap, onToggleZonePanel, onToggleAccount 
                 >
                   <Plug className="w-3.5 h-3.5" />
                   <span>前往组件中心管理更多扩展</span>
+                  {pluginUpdates > 0 && (
+                    <span
+                      className="inline-flex items-center justify-center h-4 min-w-[16px] px-1.5 rounded-full text-[10px] font-semibold font-mono leading-none text-white shrink-0"
+                      style={{ background: 'var(--brand-solid)' }}
+                      title={`有 ${pluginUpdates} 个插件可更新`}
+                    >
+                      {pluginUpdates > 99 ? '99+' : pluginUpdates}
+                    </span>
+                  )}
                 </button>
               </div>
             </div>

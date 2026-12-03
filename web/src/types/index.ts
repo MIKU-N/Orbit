@@ -403,6 +403,19 @@ export interface AssetsResponse {
   };
 }
 
+export type WidgetDetailSize = 'sm' | 'md' | 'lg' | 'xl';
+export type WidgetDetailTrigger = 'click' | 'button' | 'both' | 'manual';
+
+export interface WidgetDetailSpec {
+  enabled: boolean;
+  title?: string;
+  subtitle?: string;
+  entry?: string;
+  renderMode?: 'iframe' | 'esm';
+  size?: WidgetDetailSize;
+  trigger?: WidgetDetailTrigger;
+}
+
 export interface WidgetContrib {
   id: string;
   layoutKey?: string;
@@ -411,6 +424,7 @@ export interface WidgetContrib {
   defaultW: number;
   resizable: boolean;
   defaultVisible: boolean;
+  detail?: WidgetDetailSpec;
 }
 
 export interface DrawerContrib {
@@ -423,10 +437,23 @@ export interface DrawerContrib {
   order: number;
 }
 
+export interface SettingsSubItem {
+  id: string;
+  label: string;
+  icon?: string;
+  sectionId?: string;
+  searchKeywords?: string[];
+}
+
 export interface SettingsContrib {
   tabId: string;
   label: string;
   icon: string;
+  group?: string;
+  groupLabel?: string;
+  groupIcon?: string;
+  order?: number;
+  children?: SettingsSubItem[];
   searchKeywords?: string[];
 }
 
@@ -469,6 +496,7 @@ export interface ConfigField {
 export interface ExternalSpec {
   entry: string;
   renderMode: 'iframe' | 'esm';
+  settingsEntry?: string;
   httpProxy?: Record<string, ProxyRule>;
   configFields?: ConfigField[];
 }
@@ -527,6 +555,12 @@ export interface MarketSourceStatus {
   error?: string;
 }
 
+export interface MarketChangelogEntry {
+  version: string;
+  date?: string;
+  changes: string[];
+}
+
 export interface MarketCatalogItem {
   id: string;
   name: string;
@@ -548,6 +582,8 @@ export interface MarketCatalogItem {
   sizeBytes?: number;
   homepage?: string;
   updatedAt?: string;
+  releaseNotes?: string;
+  changelog?: MarketChangelogEntry[];
   sourceId: string;
   sourceName: string;
   sourceRepo: string;
@@ -560,7 +596,9 @@ export interface MarketCatalogItem {
 
 export interface MarketCatalogResponse {
   orbitVersion: string;
+  fetchedAt?: string;
   sources: MarketSourceStatus[];
   plugins: MarketCatalogItem[];
   recommendedIds?: string[];
+  updateCount?: number;
 }

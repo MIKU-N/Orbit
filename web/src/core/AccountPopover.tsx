@@ -1,4 +1,5 @@
 import { FolderOpen, Info, LayoutGrid, LogOut, Plug, Settings, UserCog } from 'lucide-react';
+import { useOrbitHost } from '../sdk/host';
 import type { User } from '../types';
 import { UserAvatar } from './UserAvatar';
 
@@ -23,7 +24,10 @@ export function AccountPopover({
   onStartLayoutEdit,
   onLogout,
 }: AccountPopoverProps) {
+  const host = useOrbitHost();
   if (!open) return null;
+
+  const pluginUpdates = host.isAdmin && host.marketUpdateCount > 0 ? host.marketUpdateCount : 0;
 
   return (
     <div
@@ -81,10 +85,21 @@ export function AccountPopover({
           onClose();
           onOpenSettings('plugins');
         }}
-        className="w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 orbit-hover cursor-pointer text-left transition-colors"
+        className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 orbit-hover cursor-pointer text-left transition-colors"
+        title={pluginUpdates > 0 ? `有 ${pluginUpdates} 个插件可更新` : undefined}
       >
-        <Plug className="w-4 h-4 opacity-80" />
-        <span>组件中心</span>
+        <span className="flex items-center gap-2.5">
+          <Plug className="w-4 h-4 opacity-80 shrink-0" />
+          <span>组件中心</span>
+        </span>
+        {pluginUpdates > 0 && (
+          <span
+            className="inline-flex items-center justify-center h-[18px] min-w-[18px] px-1.5 rounded-full text-[10px] font-semibold font-mono leading-none text-white shrink-0"
+            style={{ background: 'var(--brand-solid)' }}
+          >
+            {pluginUpdates > 99 ? '99+' : pluginUpdates}
+          </span>
+        )}
       </button>
 
       <button

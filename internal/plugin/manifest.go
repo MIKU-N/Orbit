@@ -47,14 +47,25 @@ type StyleOverride struct {
 	HideHeader *bool `json:"hideHeader,omitempty"`
 }
 
+type WidgetDetailSpec struct {
+	Enabled    bool   `json:"enabled"`
+	Title      string `json:"title,omitempty"`
+	Subtitle   string `json:"subtitle,omitempty"`
+	Entry      string `json:"entry,omitempty"`      // optional dedicated detail asset (e.g. detail.html or detail.mjs)
+	RenderMode string `json:"renderMode,omitempty"` // optional override: "iframe" | "esm"
+	Size       string `json:"size,omitempty"`       // "sm" | "md" | "lg" | "xl" (default "lg")
+	Trigger    string `json:"trigger,omitempty"`    // "click" | "button" | "both" | "manual" (default "both")
+}
+
 type WidgetContrib struct {
-	ID             string `json:"id"`
-	LayoutKey      string `json:"layoutKey,omitempty"`
-	Label          string `json:"label"`
-	MinW           int    `json:"minW"`
-	DefaultW       int    `json:"defaultW"`
-	Resizable      bool   `json:"resizable"`
-	DefaultVisible bool   `json:"defaultVisible"`
+	ID             string            `json:"id"`
+	LayoutKey      string            `json:"layoutKey,omitempty"`
+	Label          string            `json:"label"`
+	MinW           int               `json:"minW"`
+	DefaultW       int               `json:"defaultW"`
+	Resizable      bool              `json:"resizable"`
+	DefaultVisible bool              `json:"defaultVisible"`
+	Detail         *WidgetDetailSpec `json:"detail,omitempty"`
 }
 
 type DrawerContrib struct {
@@ -67,11 +78,24 @@ type DrawerContrib struct {
 	Order      int    `json:"order"`
 }
 
-type SettingsContrib struct {
-	TabID          string   `json:"tabId"`
+type SettingsSubItem struct {
+	ID             string   `json:"id"`
 	Label          string   `json:"label"`
-	Icon           string   `json:"icon"`
+	Icon           string   `json:"icon,omitempty"`
+	SectionID      string   `json:"sectionId,omitempty"`
 	SearchKeywords []string `json:"searchKeywords,omitempty"`
+}
+
+type SettingsContrib struct {
+	TabID          string            `json:"tabId"`
+	Label          string            `json:"label"`
+	Icon           string            `json:"icon"`
+	Group          string            `json:"group,omitempty"`      // "appearance" | "workspace" | "plugins" | "system" | custom group id
+	GroupLabel     string            `json:"groupLabel,omitempty"` // label when declaring a custom level-1 group
+	GroupIcon      string            `json:"groupIcon,omitempty"`  // icon name when declaring a custom level-1 group
+	Order          int               `json:"order,omitempty"`
+	Children       []SettingsSubItem `json:"children,omitempty"`
+	SearchKeywords []string          `json:"searchKeywords,omitempty"`
 }
 
 type SearchProviderContrib struct {
@@ -111,10 +135,11 @@ type ConfigField struct {
 }
 
 type ExternalSpec struct {
-	Entry        string               `json:"entry"`      // relative file in plugin dir, e.g. widget.html or widget.mjs
-	RenderMode   string               `json:"renderMode"` // "iframe" | "esm"
-	HTTPProxy    map[string]ProxyRule `json:"httpProxy,omitempty"`
-	ConfigFields []ConfigField        `json:"configFields,omitempty"`
+	Entry         string               `json:"entry"`                   // relative file in plugin dir, e.g. widget.html or widget.mjs
+	RenderMode    string               `json:"renderMode"`              // "iframe" | "esm"
+	SettingsEntry string               `json:"settingsEntry,omitempty"` // optional settings page asset
+	HTTPProxy     map[string]ProxyRule `json:"httpProxy,omitempty"`
+	ConfigFields  []ConfigField        `json:"configFields,omitempty"`
 }
 
 type Manifest struct {
@@ -210,6 +235,71 @@ func ValidateManifest(m *Manifest) error {
 		}
 		if m.External.Entry == "" {
 			m.External.Entry = "widget.html"
+		}
+		m.External.SettingsEntry = strings.TrimSpace(m.External.SettingsEntry)
+		if strings.Contains(m.External.SettingsEntry, "..") {
+			return errors.New("external.settingsEntry must not contain path traversal")
+		}
+	}
+	for i := range m.Contributes.Widgets {
+		d := m.Contributes.Widgets[i].Detail
+		if d == nil {
+			continue
+		}
+		d.Title = strings.TrimSpace(d.Title)
+		d.Subtitle = strings.TrimSpace(d.Subtitle)
+		d.Entry = strings.TrimSpace(d.Entry)
+		if strings.Contains(d.Entry, "..") {
+			return errors.New("widget detail.entry must not contain path traversal")
+		}
+		d.Size = strings.ToLower(strings.TrimSpace(d.Size))
+		switch d.Size {
+		case "sm", "md", "lg", "xl":
+		default:
+			if d.Enabled {
+				d.Size = "lg"
+			}
+		}
+		d.Trigger = strings.ToLower(strings.TrimSpace(d.Trigger))
+		switch d.Trigger {
+		case "click", "button", "both", "manual":
+		default:
+			if d.Enabled {
+				d.Trigger = "both"
+			}
+		}
+		d.RenderMode = strings.ToLower(strings.TrimSpace(d.RenderMode))
+		if d.RenderMode != "" && d.RenderMode != "iframe" && d.RenderMode != "esm" {
+			d.RenderMode = ""
+		}
+		if d.RenderMode == "" && d.Entry != "" {
+			low := strings.ToLower(d.Entry)
+			if strings.HasSuffix(low, ".mjs") || strings.HasSuffix(low, ".js") {
+				d.RenderMode = "esm"
+			} else {
+				d.RenderMode = "iframe"
+			}
+		}
+	}
+	if s := m.Contributes.Settings; s != nil {
+		s.TabID = strings.TrimSpace(s.TabID)
+		s.Label = strings.TrimSpace(s.Label)
+		s.Group = strings.TrimSpace(s.Group)
+		s.GroupLabel = strings.TrimSpace(s.GroupLabel)
+		s.GroupIcon = strings.TrimSpace(s.GroupIcon)
+		if len(s.Children) > 0 {
+			valid := make([]SettingsSubItem, 0, len(s.Children))
+			seen := make(map[string]bool)
+			for _, c := range s.Children {
+				c.ID = strings.TrimSpace(c.ID)
+				c.Label = strings.TrimSpace(c.Label)
+				if c.ID == "" || c.Label == "" || seen[c.ID] {
+					continue
+				}
+				seen[c.ID] = true
+				valid = append(valid, c)
+			}
+			s.Children = valid
 		}
 	}
 	return nil

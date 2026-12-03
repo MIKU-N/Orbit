@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronRight,
   Compass,
   Copy,
   ExternalLink,
@@ -16,18 +17,23 @@ import {
   Loader2,
   Moon,
   Palette,
+  PanelBottom,
   Pencil,
   Plug,
   Plus,
   RotateCcw,
   Search,
+  Shield,
+  SlidersHorizontal,
   Sparkles,
+  Store,
   Sun,
   SunMoon,
   Trash2,
   Type as TypeIcon,
   UserCog,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -50,6 +56,7 @@ import {
   RangeField,
   getPluginIcon,
 } from '../sdk/primitives';
+import type { ResolvedSettingsTab } from '../sdk/types';
 import type {
   CustomFontItem,
   FooterLink,
@@ -61,9 +68,29 @@ import type {
   UserSettings,
 } from '../types';
 import { AvatarEditorModal } from './AvatarEditorModal';
+import { ExternalWidgetHost } from './ExternalWidgetHost';
 import { FileManagerPanel } from './FileManagerPanel';
 import { PluginCenterPanel } from './PluginCenterPanel';
 import { UserAvatar } from './UserAvatar';
+
+interface SettingsNavChild {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  badge?: number;
+  order?: number;
+  pluginTab?: ResolvedSettingsTab;
+  pluginSubId?: string;
+}
+
+interface SettingsNavGroup {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  badge?: number;
+  children?: SettingsNavChild[];
+  pluginTab?: ResolvedSettingsTab;
+}
 
 interface SearchableSettingItem {
   id: string;
@@ -75,29 +102,29 @@ interface SearchableSettingItem {
 }
 
 const STATIC_SEARCH_ITEMS: SearchableSettingItem[] = [
-  { id: 's-site-brand', tab: 'appearance', sectionId: 'sec-site-brand', title: '网站名称与 Logo', desc: '自定义站点名称、浏览器标题、Logo 与 Favicon 图标', keywords: '网站 站点 名称 标题 logo 图标 favicon 品牌 顶部栏 site title brand' },
-  { id: 's-theme', tab: 'appearance', sectionId: 'sec-glass', title: '日夜模式、玻璃质感与全局动画', desc: '夜间、白天、跟随系统、模糊、透明度、圆角、全局动画开关', keywords: '夜间 白天 暗色 浅色 主题 玻璃 模糊 透明 圆角 动画 动效 radius blur animation' },
-  { id: 's-font', tab: 'appearance', sectionId: 'sec-font', title: '全局字体', desc: '系统原生字体、内置字体与本地/外链导入', keywords: '字体 font 系统 思源黑体 ubuntu mono oppo sans mi sans woff2 ttf' },
-  { id: 's-cdn', tab: 'appearance', sectionId: 'sec-cdn', title: '资源加载与外部 CDN', desc: '默认纯本地加载，可选 jsDelivr / 国内镜像 / 自定义 CDN', keywords: 'cdn 本地 资源 镜像 jsdelivr fastly zstatic jsdmirror 离线 加速' },
-  { id: 's-wallpaper', tab: 'appearance', sectionId: 'sec-wallpaper', title: '背景壁纸', desc: '本地预设、本地壁纸库、Bing 每日与外链', keywords: '壁纸 背景 bing 本地 轮换 外链' },
+  { id: 's-site-brand', tab: 'appearance.brand', sectionId: 'sec-site-brand', title: '网站名称与 Logo', desc: '自定义站点名称、浏览器标题、Logo 与 Favicon 图标', keywords: '网站 站点 名称 标题 logo 图标 favicon 品牌 顶部栏 site title brand' },
+  { id: 's-theme', tab: 'appearance.theme', sectionId: 'sec-glass', title: '日夜模式、玻璃质感与全局动画', desc: '夜间、白天、跟随系统、模糊、透明度、圆角、全局动画开关', keywords: '夜间 白天 暗色 浅色 主题 玻璃 模糊 透明 圆角 动画 动效 radius blur animation' },
+  { id: 's-wallpaper', tab: 'appearance.wallpaper', sectionId: 'sec-wallpaper', title: '背景壁纸', desc: '本地预设、本地壁纸库、Bing 每日与外链', keywords: '壁纸 背景 bing 本地 轮换 外链' },
+  { id: 's-font', tab: 'appearance.font', sectionId: 'sec-font', title: '全局字体', desc: '系统原生字体、内置字体与本地/外链导入', keywords: '字体 font 系统 思源黑体 ubuntu mono oppo sans mi sans woff2 ttf' },
+  { id: 's-cdn', tab: 'appearance.font', sectionId: 'sec-cdn', title: '资源加载与外部 CDN', desc: '默认纯本地加载，可选 jsDelivr / 国内镜像 / 自定义 CDN', keywords: 'cdn 本地 资源 镜像 jsdelivr fastly zstatic jsdmirror 离线 加速' },
+  { id: 's-layout-vis', tab: 'layout.widgets', sectionId: 'sec-layout-vis', title: '组件显示与无卡片模式', desc: '显示开关、无卡片样式与自由排版', keywords: '布局 拖拽 无卡片 透明 时钟 秒数 重置 桌面 组件' },
+  { id: 's-footer', tab: 'layout.footer', sectionId: 'sec-footer', title: '页脚设置', desc: '页脚文案与带图标的多列链接', keywords: '页脚 底部 footer 链接 图标 胶囊' },
   { id: 's-search-icon', tab: 'search', sectionId: 'sec-search-bar', title: '搜索栏显示', desc: '仅显示搜索引擎图标', keywords: '搜索引擎 仅图标 搜索栏' },
   { id: 's-search-eng', tab: 'search', sectionId: 'sec-search-eng', title: '搜索引擎与默认引擎', desc: '设置默认搜索引擎、新增/编辑引擎与图标', keywords: '引擎 默认 默认搜索引擎 设为默认 google bing github bilibili 快捷键 图标' },
   { id: 's-bm-view', tab: 'bookmarks', sectionId: 'sec-bm-view', title: '书签样式与分组', desc: '卡片/图标视图与分组管理', keywords: '书签 分组 卡片 图标 视图' },
   { id: 's-bm-list', tab: 'bookmarks', sectionId: 'sec-bm-list', title: '书签列表', desc: '新增、编辑、移动与批量删除', keywords: '书签 列表 编辑 删除 批量' },
   { id: 's-bm-import', tab: 'bookmarks', sectionId: 'sec-bm-import', title: '导入书签', desc: '浏览器 HTML 与 Sun-Panel JSON', keywords: '导入 浏览器 html sun-panel json' },
+  { id: 's-plugins-builtin', tab: 'plugins.installed', sectionId: 'sec-plugins-builtin', title: 'Core 核心插件', desc: '导航、搜索、监控、剪贴板、快传（不可卸载）', keywords: 'core 核心 组件 插件 权限 样式 启用 禁用' },
+  { id: 's-plugins-ext', tab: 'plugins.installed', sectionId: 'sec-plugins-external', title: 'Community 社区插件', desc: '通过插件市场或 .zip / JSON 安装的社区扩展管理与卸载', keywords: 'community 社区 外部 插件 扩展 zip manifest proxy kv 时钟 天气 一言 卸载' },
+  { id: 's-plugins-market', tab: 'plugins.market', sectionId: 'sec-plugins-market', title: '插件市场（GitHub 仓库源）', desc: '在线浏览、SHA-256 校验安装与更新社区插件，支持更新日志与自定义 GitHub 仓库源', keywords: 'market marketplace 插件市场 商店 github 仓库 源 registry 镜像 加速 更新 日志 changelog 安装 智慧房东' },
   { id: 's-mon-live', tab: 'monitor', sectionId: 'sec-mon-live', title: '宿主机实时遥测', desc: 'CPU、负载、内存、速率、节点地址与磁盘挂载点', keywords: '宿主机 遥测 详情 状态 流量 磁盘' },
   { id: 's-mon-hdr', tab: 'monitor', sectionId: 'sec-mon-hdr', title: '节点监控卡片', desc: '标题、挂载点、网速与折线图', keywords: '监控 磁盘 挂载点 网速 ip' },
   { id: 's-mon-met', tab: 'monitor', sectionId: 'sec-mon-met', title: '监控指标', desc: '指标勾选、排序与刷新间隔', keywords: 'cpu 内存 swap 负载 温度 指标' },
   { id: 's-files', tab: 'files', sectionId: 'sec-files', title: '文件管理', desc: '管理快传、壁纸、图标、字体与截图文件', keywords: '文件 管理 上传 预览 重命名 删除 存储 壁纸 图标 字体' },
-  { id: 's-layout-vis', tab: 'layout', sectionId: 'sec-layout-vis', title: '组件显示与无卡片模式', desc: '显示开关、无卡片样式与自由排版', keywords: '布局 拖拽 无卡片 透明 时钟 秒数 重置' },
-  { id: 's-footer', tab: 'layout', sectionId: 'sec-footer', title: '页脚设置', desc: '页脚文案与带图标的多列链接', keywords: '页脚 底部 footer 链接 图标 胶囊' },
-  { id: 's-plugins-builtin', tab: 'plugins', sectionId: 'sec-plugins-builtin', title: 'Core 核心插件', desc: '导航、搜索、监控、剪贴板、快传（不可卸载）', keywords: 'core 核心 组件 插件 权限 样式 启用 禁用' },
-  { id: 's-plugins-ext', tab: 'plugins', sectionId: 'sec-plugins-external', title: 'Community 社区插件', desc: '通过插件市场或 .zip / JSON 安装的社区扩展管理与卸载', keywords: 'community 社区 外部 插件 扩展 zip manifest proxy kv 时钟 天气 一言 卸载' },
-  { id: 's-plugins-market', tab: 'plugins', sectionId: 'sec-plugins-market', title: '插件市场（GitHub 仓库源）', desc: '在线浏览、SHA-256 校验安装与更新社区插件，支持自定义 GitHub 仓库源', keywords: 'market marketplace 插件市场 商店 github 仓库 源 registry 镜像 加速 更新 安装 智慧房东' },
-  { id: 's-avatar', tab: 'account', sectionId: 'sec-account-self', title: '头像与密码', desc: '上传裁剪头像与修改密码', keywords: '头像 avatar 密码 安全' },
-  { id: 's-token', tab: 'account', sectionId: 'sec-account-token', title: 'API Token', desc: '查看、复制与重置接口令牌', keywords: 'token api 令牌' },
-  { id: 's-guest', tab: 'account', sectionId: 'sec-account-guest', title: '游客模式', desc: '允许未登录游客访问公开组件', keywords: '游客 访客 guest' },
-  { id: 's-subuser', tab: 'account', sectionId: 'sec-account-users', title: '子账号管理', desc: '创建子账号与数据共享范围', keywords: '子账号 成员 共享 权限' },
+  { id: 's-avatar', tab: 'account.self', sectionId: 'sec-account-self', title: '头像与密码', desc: '上传裁剪头像与修改密码', keywords: '头像 avatar 密码 安全 个人' },
+  { id: 's-token', tab: 'account.self', sectionId: 'sec-account-token', title: 'API Token', desc: '查看、复制与重置接口令牌', keywords: 'token api 令牌' },
+  { id: 's-guest', tab: 'account.members', sectionId: 'sec-account-guest', title: '游客模式', desc: '允许未登录游客访问公开组件', keywords: '游客 访客 guest' },
+  { id: 's-subuser', tab: 'account.members', sectionId: 'sec-account-users', title: '子账号管理', desc: '创建子账号与数据共享范围', keywords: '子账号 成员 共享 权限' },
   { id: 's-about', tab: 'about', sectionId: 'sec-about', title: '关于 Orbit', desc: '版本信息、项目特性与仓库地址', keywords: '关于 about github 开源 版本 version' },
 ];
 
@@ -126,6 +153,7 @@ export function SettingsModal() {
     resolvedSettingsTabs,
     resolvedWidgets,
     sharingScopes,
+    setActiveSettingsTab,
     closeSettings: onClose,
     updateSettings: onUpdateSettings,
     isWidgetCardless,
@@ -143,7 +171,10 @@ export function SettingsModal() {
     toast: onToast,
   } = host;
 
-  const [tab, setTab] = useState<string>(settingsInitialTab || 'appearance');
+  const [tab, setTab] = useState<string>('appearance.theme');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
+    appearance: true,
+  });
   const [settingQuery, setSettingQuery] = useState('');
   const [highlightSection, setHighlightSection] = useState<string | null>(null);
   const contentScrollRef = useRef<HTMLDivElement>(null);
@@ -185,50 +216,268 @@ export function SettingsModal() {
     [canViewMonitor, resolvedSettingsTabs],
   );
 
-  const TABS = useMemo(() => {
-    const items: { id: string; label: string; icon: React.ReactNode }[] = [
-      { id: 'appearance', label: '外观字体', icon: <Palette className="w-4 h-4" /> },
-      ...visiblePluginTabs.map((st) => ({
+  const pluginUpdateBadge = host.isAdmin && host.marketUpdateCount > 0 ? host.marketUpdateCount : 0;
+
+  const NAV_GROUPS = useMemo<SettingsNavGroup[]>(() => {
+    const isAdminUser = user?.role === 'admin';
+    const appearanceChildren: SettingsNavChild[] = [
+      ...(isAdminUser
+        ? [{ id: 'appearance.brand', label: '站点品牌', icon: <Globe className="w-3.5 h-3.5" />, order: 10 }]
+        : []),
+      { id: 'appearance.theme', label: '主题质感', icon: <SunMoon className="w-3.5 h-3.5" />, order: 20 },
+      { id: 'appearance.wallpaper', label: '背景壁纸', icon: <ImageIcon className="w-3.5 h-3.5" />, order: 30 },
+      { id: 'appearance.font', label: '字体与资源', icon: <TypeIcon className="w-3.5 h-3.5" />, order: 40 },
+    ];
+
+    const workspaceChildren: SettingsNavChild[] = [
+      { id: 'layout.widgets', label: '桌面组件', icon: <SlidersHorizontal className="w-3.5 h-3.5" />, order: 10 },
+      { id: 'layout.footer', label: '页脚设置', icon: <PanelBottom className="w-3.5 h-3.5" />, order: 20 },
+    ];
+
+    const pluginsChildren: SettingsNavChild[] = [
+      { id: 'plugins.installed', label: '已安装组件', icon: <Plug className="w-3.5 h-3.5" />, order: 10 },
+      {
+        id: 'plugins.market',
+        label: '插件市场',
+        icon: <Store className="w-3.5 h-3.5" />,
+        badge: pluginUpdateBadge,
+        order: 20,
+      },
+    ];
+
+    const systemChildren: SettingsNavChild[] = [
+      { id: 'files', label: '文件管理', icon: <FolderOpen className="w-3.5 h-3.5" />, order: 20 },
+      { id: 'account.self', label: '个人与令牌', icon: <UserCog className="w-3.5 h-3.5" />, order: 30 },
+      ...(isAdminUser
+        ? [{ id: 'account.members', label: '访客与成员', icon: <Users className="w-3.5 h-3.5" />, order: 40 }]
+        : []),
+    ];
+
+    const builtinBuckets: Record<string, SettingsNavChild[]> = {
+      appearance: appearanceChildren,
+      workspace: workspaceChildren,
+      plugins: pluginsChildren,
+      system: systemChildren,
+    };
+
+    const customGroupsMap = new Map<string, SettingsNavGroup>();
+    const pluginOwnedGroups: SettingsNavGroup[] = [];
+
+    for (const st of visiblePluginTabs) {
+      if (st.children && st.children.length > 0) {
+        pluginOwnedGroups.push({
+          id: st.tabId,
+          label: st.label,
+          icon: getPluginIcon(st.icon, 'w-4 h-4'),
+          pluginTab: st,
+          children: st.children.map((sub, idx) => ({
+            id: `${st.tabId}:${sub.id}`,
+            label: sub.label,
+            icon: getPluginIcon(sub.icon || st.icon, 'w-3.5 h-3.5'),
+            order: idx * 10,
+            pluginTab: st,
+            pluginSubId: sub.id,
+          })),
+        });
+        continue;
+      }
+
+      const childItem: SettingsNavChild = {
         id: st.tabId,
         label: st.label,
-        icon: getPluginIcon(st.icon, 'w-4 h-4'),
-      })),
-      { id: 'files', label: '文件管理', icon: <FolderOpen className="w-4 h-4" /> },
-      { id: 'layout', label: '布局页脚', icon: <LayoutGrid className="w-4 h-4" /> },
-      { id: 'plugins', label: '组件中心', icon: <Plug className="w-4 h-4" /> },
-      { id: 'account', label: '账号权限', icon: <UserCog className="w-4 h-4" /> },
-      { id: 'about', label: '关于', icon: <Info className="w-4 h-4" /> },
-    ];
-    return items;
-  }, [visiblePluginTabs]);
+        icon: getPluginIcon(st.icon, 'w-3.5 h-3.5'),
+        order: st.order ?? 100,
+        pluginTab: st,
+      };
 
+      const targetGroup = st.group?.trim() || 'plugins';
+      if (builtinBuckets[targetGroup]) {
+        builtinBuckets[targetGroup].push(childItem);
+      } else {
+        let custom = customGroupsMap.get(targetGroup);
+        if (!custom) {
+          custom = {
+            id: targetGroup,
+            label: st.groupLabel || st.label,
+            icon: getPluginIcon(st.groupIcon || st.icon, 'w-4 h-4'),
+            children: [],
+          };
+          customGroupsMap.set(targetGroup, custom);
+        }
+        custom.children!.push(childItem);
+      }
+    }
+
+    const sortChildren = (list: SettingsNavChild[]) =>
+      list
+        .map((item, idx) => ({ item, idx }))
+        .sort((a, b) => {
+          const diff = (a.item.order ?? 100) - (b.item.order ?? 100);
+          return diff !== 0 ? diff : a.idx - b.idx;
+        })
+        .map((x) => x.item);
+
+    const groups: SettingsNavGroup[] = [
+      {
+        id: 'appearance',
+        label: '外观定制',
+        icon: <Palette className="w-4 h-4" />,
+        children: sortChildren(appearanceChildren),
+      },
+      {
+        id: 'workspace',
+        label: '工作台',
+        icon: <LayoutGrid className="w-4 h-4" />,
+        children: sortChildren(workspaceChildren),
+      },
+      {
+        id: 'plugins',
+        label: '插件扩展',
+        icon: <Plug className="w-4 h-4" />,
+        badge: pluginUpdateBadge,
+        children: sortChildren(pluginsChildren),
+      },
+      ...pluginOwnedGroups,
+      ...Array.from(customGroupsMap.values()).map((g) => ({
+        ...g,
+        children: g.children ? sortChildren(g.children) : undefined,
+      })),
+      {
+        id: 'system',
+        label: '系统管理',
+        icon: <Shield className="w-4 h-4" />,
+        children: sortChildren(systemChildren),
+      },
+      {
+        id: 'about',
+        label: '关于',
+        icon: <Info className="w-4 h-4" />,
+      },
+    ];
+
+    return groups;
+  }, [pluginUpdateBadge, user?.role, visiblePluginTabs]);
+
+  const navLookup = useMemo(() => {
+    const byLeafId = new Map<
+      string,
+      {
+        group: SettingsNavGroup;
+        child?: SettingsNavChild;
+        breadcrumb: string;
+      }
+    >();
+    let firstLeaf = 'appearance.theme';
+    let foundFirst = false;
+
+    for (const group of NAV_GROUPS) {
+      if (group.children && group.children.length > 0) {
+        for (const child of group.children) {
+          if (!foundFirst) {
+            firstLeaf = child.id;
+            foundFirst = true;
+          }
+          byLeafId.set(child.id, {
+            group,
+            child,
+            breadcrumb: `${group.label} / ${child.label}`,
+          });
+        }
+      } else {
+        if (!foundFirst) {
+          firstLeaf = group.id;
+          foundFirst = true;
+        }
+        byLeafId.set(group.id, {
+          group,
+          breadcrumb: group.label,
+        });
+      }
+    }
+    return { byLeafId, firstLeaf };
+  }, [NAV_GROUPS]);
+
+  const resolveTabId = useCallback(
+    (raw?: string | null): string => {
+      const candidate = (raw || '').trim();
+      if (candidate && navLookup.byLeafId.has(candidate)) return candidate;
+      if (candidate === 'appearance') {
+        return user?.role === 'admin' && navLookup.byLeafId.has('appearance.brand')
+          ? 'appearance.brand'
+          : 'appearance.theme';
+      }
+      if (candidate === 'layout') return 'layout.widgets';
+      if (candidate === 'plugins') return 'plugins.installed';
+      if (candidate === 'account') return 'account.self';
+      const grp = NAV_GROUPS.find((g) => g.id === candidate);
+      if (grp?.children?.length) return grp.children[0].id;
+      return navLookup.firstLeaf;
+    },
+    [NAV_GROUPS, navLookup.byLeafId, navLookup.firstLeaf, user?.role],
+  );
+
+  const selectTab = useCallback(
+    (nextRaw: string, opts?: { preserveScroll?: boolean }) => {
+      const resolved = resolveTabId(nextRaw);
+      setTab(resolved);
+      setActiveSettingsTab(resolved);
+      const entry = navLookup.byLeafId.get(resolved);
+      if (entry?.child) {
+        setExpandedGroups((prev) => (prev[entry.group.id] ? prev : { ...prev, [entry.group.id]: true }));
+      }
+      if (!opts?.preserveScroll) {
+        contentScrollRef.current?.scrollTo({ top: 0 });
+      }
+    },
+    [navLookup.byLeafId, resolveTabId, setActiveSettingsTab],
+  );
+
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    setTab(settingsInitialTab || 'appearance');
-    setSettingQuery('');
-    setConfirmRotate(false);
-    setCustomWpUrl(settings.wallpaperCustom || '');
-    setCustomCdnUrl(settings.resourceCdn?.customUrl || '');
-    setSiteLogoUrlDraft(settings.siteConfig?.logo || '');
-    setSiteLogoPreviewErr(false);
-    setLinkModalOpen(false);
-    setEditingLinkIdx(null);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const initial = resolveTabId(settingsInitialTab || 'appearance');
+      setTab(initial);
+      setActiveSettingsTab(initial);
+      const entry = navLookup.byLeafId.get(initial);
+      if (entry?.child) {
+        setExpandedGroups({ [entry.group.id]: true });
+      }
+      setSettingQuery('');
+      setConfirmRotate(false);
+      setCustomWpUrl(settings.wallpaperCustom || '');
+      setCustomCdnUrl(settings.resourceCdn?.customUrl || '');
+      setSiteLogoUrlDraft(settings.siteConfig?.logo || '');
+      setSiteLogoPreviewErr(false);
+      setLinkModalOpen(false);
+      setEditingLinkIdx(null);
+    }
   }, [
+    navLookup.byLeafId,
     open,
-    settingsInitialTab,
-    settings.wallpaperCustom,
+    resolveTabId,
+    setActiveSettingsTab,
     settings.resourceCdn?.customUrl,
     settings.siteConfig?.logo,
+    settings.wallpaperCustom,
+    settingsInitialTab,
   ]);
 
   useEffect(() => {
-    if (!TABS.some((t) => t.id === tab)) {
-      setTab('appearance');
+    if (!open) return;
+    if (!navLookup.byLeafId.has(tab)) {
+      const fallback = resolveTabId('appearance');
+      setTab(fallback);
+      setActiveSettingsTab(fallback);
     }
-  }, [TABS, tab]);
+  }, [navLookup.byLeafId, open, resolveTabId, setActiveSettingsTab, tab]);
 
   useEffect(() => {
-    if (!open || tab !== 'account' || user?.role !== 'admin') return;
+    if (!open || tab !== 'account.members' || user?.role !== 'admin') return;
     setLoadingUsers(true);
     void api
       .listUsers()
@@ -238,13 +487,29 @@ export function SettingsModal() {
   }, [open, tab, user?.role, onToast]);
 
   const activeSearchItems = useMemo(() => {
-    const tabSet = new Set(TABS.map((t) => t.id));
     const filtered = STATIC_SEARCH_ITEMS.filter(
-      (item) => tabSet.has(item.tab) && !(item.id === 's-site-brand' && user?.role !== 'admin'),
+      (item) =>
+        navLookup.byLeafId.has(item.tab) &&
+        !(item.id === 's-site-brand' && user?.role !== 'admin') &&
+        !((item.id === 's-guest' || item.id === 's-subuser') && user?.role !== 'admin'),
     );
     const staticTabs = new Set(STATIC_SEARCH_ITEMS.map((i) => i.tab));
     for (const st of visiblePluginTabs) {
-      if (!staticTabs.has(st.tabId)) {
+      if (st.children && st.children.length > 0) {
+        for (const sub of st.children) {
+          const leafId = `${st.tabId}:${sub.id}`;
+          if (!staticTabs.has(leafId) && navLookup.byLeafId.has(leafId)) {
+            filtered.push({
+              id: `ext-sub-${leafId}`,
+              tab: leafId,
+              sectionId: sub.sectionId || '',
+              title: `${st.label} · ${sub.label}`,
+              desc: st.manifest.description || st.pluginId,
+              keywords: [st.label, sub.label, st.pluginId, ...st.searchKeywords, ...(sub.searchKeywords || [])].join(' '),
+            });
+          }
+        }
+      } else if (!staticTabs.has(st.tabId) && navLookup.byLeafId.has(st.tabId)) {
         filtered.push({
           id: `ext-tab-${st.tabId}`,
           tab: st.tabId,
@@ -256,7 +521,7 @@ export function SettingsModal() {
       }
     }
     return filtered;
-  }, [TABS, user?.role, visiblePluginTabs]);
+  }, [navLookup.byLeafId, user?.role, visiblePluginTabs]);
 
   const searchHits = useMemo(() => {
     const q = settingQuery.trim().toLowerCase();
@@ -287,7 +552,7 @@ export function SettingsModal() {
   };
 
   const jumpToSearchResult = (item: SearchableSettingItem) => {
-    setTab(item.tab);
+    selectTab(item.tab, { preserveScroll: Boolean(item.sectionId) });
     setSettingQuery('');
     if (!item.sectionId) return;
     window.setTimeout(() => {
@@ -665,8 +930,28 @@ export function SettingsModal() {
     });
   };
 
-  const activePluginTab = visiblePluginTabs.find((st) => st.tabId === tab);
+  const activeNavEntry = navLookup.byLeafId.get(tab);
+  const activeGroup = activeNavEntry?.group || NAV_GROUPS[0];
+  const activePluginTab = activeNavEntry?.child?.pluginTab || activeNavEntry?.group.pluginTab;
+  const activePluginSubTab = activeNavEntry?.child?.pluginSubId;
   const PluginPanelComp = activePluginTab?.Component;
+
+  const handleGroupClick = (group: SettingsNavGroup) => {
+    if (!group.children || group.children.length === 0) {
+      selectTab(group.id);
+      return;
+    }
+    const isExpanded = Boolean(expandedGroups[group.id]);
+    const hasActiveChild = group.children.some((c) => c.id === tab);
+    if (!isExpanded) {
+      setExpandedGroups((prev) => ({ ...prev, [group.id]: true }));
+      if (!hasActiveChild) {
+        selectTab(group.children[0].id);
+      }
+    } else {
+      setExpandedGroups((prev) => ({ ...prev, [group.id]: false }));
+    }
+  };
 
   return (
     <>
@@ -674,18 +959,18 @@ export function SettingsModal() {
         open={open}
         onClose={onClose}
         zIndexClass="z-50"
-        panelClassName="w-full max-w-3xl h-[86vh] max-h-[700px] flex flex-col overflow-hidden text-xs"
+        panelClassName="w-full max-w-4xl h-[86vh] max-h-[720px] flex flex-col overflow-hidden text-xs"
       >
         <div
           className="relative z-20 px-4 py-3 border-b flex items-center gap-3 shrink-0"
           style={{ borderColor: 'var(--glass-border)' }}
         >
-          <div className="shrink-0 hidden sm:flex items-center gap-2 sm:w-32">
+          <div className="shrink-0 hidden sm:flex items-center gap-2 sm:w-36">
             <span className="text-sm font-semibold leading-none">设置中心</span>
             <span className="kbd-chip font-mono text-[10px]">v{host.appVersion}</span>
           </div>
           <div className="flex-1 flex justify-center min-w-0">
-            <div className="relative w-full max-w-[320px] sm:max-w-[340px]">
+            <div className="relative w-full max-w-[320px] sm:max-w-[360px]">
               <Search
                 className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 style={{ color: 'var(--ink-muted)' }}
@@ -716,7 +1001,7 @@ export function SettingsModal() {
                     </div>
                   ) : (
                     searchHits.map((hit) => {
-                      const tabMeta = TABS.find((t) => t.id === hit.tab);
+                      const navInfo = navLookup.byLeafId.get(hit.tab);
                       return (
                         <button
                           key={hit.id}
@@ -730,7 +1015,7 @@ export function SettingsModal() {
                               {hit.desc}
                             </div>
                           </div>
-                          <span className="kbd-chip shrink-0">{tabMeta?.label}</span>
+                          <span className="kbd-chip shrink-0">{navInfo?.breadcrumb}</span>
                         </button>
                       );
                     })
@@ -739,7 +1024,7 @@ export function SettingsModal() {
               )}
             </div>
           </div>
-          <div className="sm:w-32 flex justify-end shrink-0">
+          <div className="sm:w-36 flex justify-end shrink-0">
             <button
               type="button"
               onClick={onClose}
@@ -751,44 +1036,233 @@ export function SettingsModal() {
         </div>
 
         <div className="flex-1 flex flex-col md:flex-row min-h-0">
-          <aside
-            className="md:w-44 shrink-0 border-b md:border-b-0 md:border-r p-2.5 flex md:flex-col gap-1 overflow-x-auto"
+          {/* Mobile 2-tier horizontal menu */}
+          <div
+            className="md:hidden shrink-0 border-b"
             style={{ borderColor: 'var(--glass-border)' }}
           >
-            {TABS.map((t) => {
-              const active = tab === t.id;
+            <div className="px-2.5 py-2 flex items-center gap-1 overflow-x-auto">
+              {NAV_GROUPS.map((group) => {
+                const isGroupActive = activeGroup?.id === group.id;
+                const badge = group.badge || 0;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => {
+                      if (group.children && group.children.length > 0) {
+                        if (!isGroupActive) selectTab(group.children[0].id);
+                      } else {
+                        selectTab(group.id);
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                      isGroupActive ? '' : 'hover:!text-[var(--ink)]'
+                    }`}
+                    style={{
+                      background: isGroupActive ? 'var(--brand-solid)' : 'transparent',
+                      color: isGroupActive ? '#fff' : 'var(--ink-muted)',
+                    }}
+                  >
+                    {group.icon}
+                    <span className="font-medium">{group.label}</span>
+                    {badge > 0 && (
+                      <span
+                        className="inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-full text-[10px] font-semibold font-mono leading-none shrink-0"
+                        style={
+                          isGroupActive
+                            ? { background: 'rgba(255,255,255,0.24)', color: '#fff' }
+                            : { background: 'var(--brand-solid)', color: '#fff' }
+                        }
+                      >
+                        {badge > 99 ? '99+' : badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {activeGroup?.children && activeGroup.children.length > 0 && (
+              <div
+                className="px-2.5 py-1.5 flex items-center gap-1 overflow-x-auto border-t"
+                style={{ borderColor: 'var(--glass-border)', background: 'var(--code-bg)' }}
+              >
+                {activeGroup.children.map((child) => {
+                  const active = tab === child.id;
+                  const badge = child.badge || 0;
+                  return (
+                    <button
+                      key={child.id}
+                      type="button"
+                      onClick={() => selectTab(child.id)}
+                      className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors text-[11.5px] ${
+                        active ? '' : 'hover:!text-[var(--ink)]'
+                      }`}
+                      style={{
+                        background: active ? 'var(--pill-hover)' : 'transparent',
+                        color: active ? 'var(--ink)' : 'var(--ink-muted)',
+                        border: active ? '1px solid var(--glass-border)' : '1px solid transparent',
+                      }}
+                    >
+                      {child.icon}
+                      <span className={active ? 'font-semibold' : 'font-medium'}>{child.label}</span>
+                      {badge > 0 && (
+                        <span
+                          className="inline-flex items-center justify-center h-3.5 min-w-[14px] px-1 rounded-full text-[9.5px] font-semibold font-mono leading-none text-white shrink-0"
+                          style={{ background: 'var(--brand-solid)' }}
+                        >
+                          {badge > 99 ? '99+' : badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop collapsible 2-level tree sidebar */}
+          <aside
+            className="hidden md:flex md:flex-col md:w-52 shrink-0 border-r p-2.5 gap-1 overflow-y-auto"
+            style={{ borderColor: 'var(--glass-border)' }}
+          >
+            {NAV_GROUPS.map((group) => {
+              const hasChildren = Boolean(group.children && group.children.length > 0);
+              const isLeafActive = !hasChildren && tab === group.id;
+              const hasActiveChild = hasChildren && group.children!.some((c) => c.id === tab);
+              const isExpanded = hasChildren && Boolean(expandedGroups[group.id]);
+              const badge = group.badge || 0;
+
               return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={`px-3 py-2 rounded-xl flex items-center gap-2 shrink-0 cursor-pointer transition-colors ${
-                    active ? '' : 'hover:!text-[var(--ink)]'
-                  }`}
-                  style={{
-                    background: active ? 'var(--brand-solid)' : 'transparent',
-                    color: active ? '#fff' : 'var(--ink-muted)',
-                  }}
-                >
-                  {t.icon}
-                  <span className="font-medium">{t.label}</span>
-                </button>
+                <div key={group.id} className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleGroupClick(group)}
+                    aria-expanded={hasChildren ? isExpanded : undefined}
+                    title={badge > 0 ? `有 ${badge} 个插件可更新` : undefined}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2 cursor-pointer transition-colors ${
+                      isLeafActive || hasActiveChild ? '' : 'hover:!text-[var(--ink)]'
+                    }`}
+                    style={{
+                      background: isLeafActive
+                        ? 'var(--brand-solid)'
+                        : hasActiveChild && !isExpanded
+                          ? 'rgba(99, 102, 241, 0.14)'
+                          : 'transparent',
+                      color: isLeafActive
+                        ? '#fff'
+                        : hasActiveChild
+                          ? 'var(--ink)'
+                          : 'var(--ink-muted)',
+                    }}
+                  >
+                    <span
+                      className="shrink-0 inline-flex items-center"
+                      style={
+                        !isLeafActive && hasActiveChild ? { color: 'var(--brand)' } : undefined
+                      }
+                    >
+                      {group.icon}
+                    </span>
+                    <span className="font-medium truncate flex-1 text-left">{group.label}</span>
+                    {badge > 0 && (!hasChildren || !isExpanded) && (
+                      <span
+                        className="inline-flex items-center justify-center h-4 min-w-[16px] px-1.5 rounded-full text-[10px] font-semibold font-mono leading-none shrink-0"
+                        style={
+                          isLeafActive
+                            ? { background: 'rgba(255,255,255,0.24)', color: '#fff' }
+                            : { background: 'var(--brand-solid)', color: '#fff' }
+                        }
+                      >
+                        {badge > 99 ? '99+' : badge}
+                      </span>
+                    )}
+                    {hasChildren && (
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 shrink-0 opacity-65 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-90' : ''
+                        }`}
+                      />
+                    )}
+                  </button>
+
+                  {hasChildren && (
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                        isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div
+                          className="ml-4 pl-2 py-0.5 space-y-0.5 border-l"
+                          style={{ borderColor: 'var(--glass-border)' }}
+                        >
+                          {group.children!.map((child) => {
+                            const active = tab === child.id;
+                            const childBadge = child.badge || 0;
+                            return (
+                              <button
+                                key={child.id}
+                                type="button"
+                                onClick={() => selectTab(child.id)}
+                                className={`w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 cursor-pointer transition-colors text-[11.5px] ${
+                                  active ? '' : 'hover:!text-[var(--ink)]'
+                                }`}
+                                style={{
+                                  background: active ? 'var(--brand-solid)' : 'transparent',
+                                  color: active ? '#fff' : 'var(--ink-muted)',
+                                }}
+                              >
+                                <span className="shrink-0 inline-flex items-center opacity-85">
+                                  {child.icon}
+                                </span>
+                                <span className="font-medium truncate flex-1 text-left">
+                                  {child.label}
+                                </span>
+                                {childBadge > 0 && (
+                                  <span
+                                    className="inline-flex items-center justify-center h-4 min-w-[16px] px-1.5 rounded-full text-[10px] font-semibold font-mono leading-none shrink-0"
+                                    style={
+                                      active
+                                        ? { background: 'rgba(255,255,255,0.24)', color: '#fff' }
+                                        : { background: 'var(--brand-solid)', color: '#fff' }
+                                    }
+                                  >
+                                    {childBadge > 99 ? '99+' : childBadge}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </aside>
 
           <div ref={contentScrollRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-            {tab === 'appearance' && (
-              <>
-                {user.role === 'admin' && (
-                  <section
-                    data-section="sec-site-brand"
-                    style={{
-                      ...sectionHighlightStyle('sec-site-brand'),
-                      borderColor: 'var(--glass-border)',
-                    }}
-                    className="space-y-3 pb-4 border-b"
-                  >
+            {activeNavEntry?.child && (
+              <div
+                className="flex items-center gap-1.5 text-[11px] leading-none pb-1"
+                style={{ color: 'var(--ink-subtle)' }}
+              >
+                <span>{activeNavEntry.group.label}</span>
+                <ChevronRight className="w-3 h-3 opacity-60 shrink-0" />
+                <span className="font-medium" style={{ color: 'var(--ink-muted)' }}>
+                  {activeNavEntry.child.label}
+                </span>
+              </div>
+            )}
+
+            {tab === 'appearance.brand' && user.role === 'admin' && (
+              <section
+                data-section="sec-site-brand"
+                style={sectionHighlightStyle('sec-site-brand')}
+                className="space-y-3"
+              >
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-medium text-sm inline-flex items-center gap-1.5">
                         <Globe className="w-4 h-4 shrink-0" style={{ color: 'var(--brand)' }} />
@@ -936,8 +1410,9 @@ export function SettingsModal() {
                       支持 PNG / JPG / WebP / GIF / ICO / SVG（≤ 2 MB），保存后实时同步至浏览器标签标题、Favicon、启动加载页与登录界面。
                     </div>
                   </section>
-                )}
+            )}
 
+            {tab === 'appearance.theme' && (
                 <section data-section="sec-glass" style={sectionHighlightStyle('sec-glass')} className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-sm">日夜主题与玻璃质感</span>
@@ -1112,11 +1587,14 @@ export function SettingsModal() {
                     </label>
                   </div>
                 </section>
+            )}
 
+            {tab === 'appearance.font' && (
+              <>
                 <section
                   data-section="sec-font"
-                  style={{ ...sectionHighlightStyle('sec-font'), borderColor: 'var(--glass-border)' }}
-                  className="space-y-3 pt-4 border-t"
+                  style={sectionHighlightStyle('sec-font')}
+                  className="space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="font-medium text-sm inline-flex items-center gap-1.5">
@@ -1315,11 +1793,14 @@ export function SettingsModal() {
                     默认全部核心脚本、图标、预设壁纸均本地加载，切换内置字体时由 Orbit 服务端本地代理缓存，浏览器无需直连外部 CDN。若需让浏览器直接从外部 CDN 加载字体或供扩展引用，可选用 jsDelivr、Zstatic、JSDMirror 或自建安全源（已内置安全拦截，禁止引用高危投毒源 BootCDN / Staticfile）。
                   </div>
                 </section>
+              </>
+            )}
 
+            {tab === 'appearance.wallpaper' && (
                 <section
                   data-section="sec-wallpaper"
-                  style={{ ...sectionHighlightStyle('sec-wallpaper'), borderColor: 'var(--glass-border)' }}
-                  className="space-y-3 pt-4 border-t"
+                  style={sectionHighlightStyle('sec-wallpaper')}
+                  className="space-y-3"
                 >
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-medium text-sm leading-none">背景壁纸</span>
@@ -1511,22 +1992,52 @@ export function SettingsModal() {
                     </button>
                   </div>
                 </section>
-              </>
             )}
 
-            {activePluginTab && PluginPanelComp && (
-              <PluginPanelComp
-                manifest={activePluginTab.manifest}
-                record={activePluginTab.record}
-                searchQuery={settingQuery}
-                highlightSection={highlightSection}
-              />
-            )}
+            {activePluginTab &&
+              (PluginPanelComp ? (
+                <PluginPanelComp
+                  manifest={activePluginTab.manifest}
+                  record={activePluginTab.record}
+                  activeSubTab={activePluginSubTab}
+                  onSelectSubTab={(subId) => selectTab(`${activePluginTab.tabId}:${subId}`)}
+                  searchQuery={settingQuery}
+                  highlightSection={highlightSection}
+                />
+              ) : activePluginTab.manifest.external?.settingsEntry ? (
+                <ExternalWidgetHost
+                  manifest={activePluginTab.manifest}
+                  record={activePluginTab.record}
+                  viewMode="settings"
+                  subTab={activePluginSubTab || ''}
+                  compact
+                />
+              ) : (
+                <div
+                  className="p-4 rounded-2xl space-y-2"
+                  style={{ background: 'var(--pill-bg)', border: '1px solid var(--glass-border)' }}
+                >
+                  <div className="font-semibold text-sm">{activePluginTab.label}</div>
+                  {activePluginTab.manifest.description && (
+                    <div style={{ color: 'var(--ink-muted)' }}>
+                      {activePluginTab.manifest.description}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => selectTab('plugins.installed')}
+                    className="h-7 px-3 rounded-lg inline-flex items-center justify-center gap-1.5 text-white font-medium cursor-pointer"
+                    style={{ background: 'var(--brand-solid)' }}
+                  >
+                    <Plug className="w-3.5 h-3.5" />
+                    <span>前往已安装组件配置</span>
+                  </button>
+                </div>
+              ))}
 
             {tab === 'files' && <FileManagerPanel highlightSection={highlightSection} />}
 
-            {tab === 'layout' && (
-              <>
+            {tab === 'layout.widgets' && (
                 <section data-section="sec-layout-vis" style={sectionHighlightStyle('sec-layout-vis')} className="space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-medium text-sm">桌面组件与卡片样式</span>
@@ -1651,11 +2162,13 @@ export function SettingsModal() {
                     })}
                   </div>
                 </section>
+            )}
 
+            {tab === 'layout.footer' && (
                 <section
                   data-section="sec-footer"
-                  style={{ ...sectionHighlightStyle('sec-footer'), borderColor: 'var(--glass-border)' }}
-                  className="space-y-3 pt-4 border-t"
+                  style={sectionHighlightStyle('sec-footer')}
+                  className="space-y-3"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-sm">页脚</span>
@@ -1786,12 +2299,19 @@ export function SettingsModal() {
                     )}
                   </div>
                 </section>
-              </>
             )}
 
-            {tab === 'plugins' && <PluginCenterPanel highlightSection={highlightSection} />}
+            {(tab === 'plugins.installed' || tab === 'plugins.market') && (
+              <PluginCenterPanel
+                view={tab === 'plugins.market' ? 'market' : 'installed'}
+                onViewChange={(next) =>
+                  selectTab(next === 'market' ? 'plugins.market' : 'plugins.installed')
+                }
+                highlightSection={highlightSection}
+              />
+            )}
 
-            {tab === 'account' && (
+            {tab === 'account.self' && (
               <>
                 <section data-section="sec-account-self" style={sectionHighlightStyle('sec-account-self')} className="space-y-3">
                   <div
@@ -1984,14 +2504,16 @@ export function SettingsModal() {
                     )}
                   </div>
                 </section>
+              </>
+            )}
 
-                {user.role === 'admin' && (
-                  <>
-                    <section
-                      data-section="sec-account-guest"
-                      style={{ ...sectionHighlightStyle('sec-account-guest'), borderColor: 'var(--glass-border)' }}
-                      className="space-y-2 pt-4 border-t"
-                    >
+            {tab === 'account.members' && user.role === 'admin' && (
+              <>
+                <section
+                  data-section="sec-account-guest"
+                  style={sectionHighlightStyle('sec-account-guest')}
+                  className="space-y-2"
+                >
                       <label
                         className="p-3 rounded-xl flex items-center justify-between gap-3 cursor-pointer"
                         style={{ background: 'var(--pill-bg)' }}
@@ -2164,8 +2686,6 @@ export function SettingsModal() {
                         </button>
                       </div>
                     </section>
-                  </>
-                )}
               </>
             )}
 

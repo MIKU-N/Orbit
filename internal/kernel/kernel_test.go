@@ -1662,11 +1662,19 @@ func TestPluginMarketplaceSourcesCatalogAndSHA256Install(t *testing.T) {
 		t.Fatalf("get catalog got %d: %s", rr.Code, rr.Body.String())
 	}
 	var catRes struct {
-		Plugins []kernel.MarketCatalogItem `json:"plugins"`
+		FetchedAt   string                     `json:"fetchedAt"`
+		UpdateCount int                        `json:"updateCount"`
+		Plugins     []kernel.MarketCatalogItem `json:"plugins"`
 	}
 	_ = json.Unmarshal(rr.Body.Bytes(), &catRes)
 	if len(catRes.Plugins) != 3 {
 		t.Fatalf("expected 3 catalog items, got %d", len(catRes.Plugins))
+	}
+	if catRes.UpdateCount != 0 {
+		t.Fatalf("expected initial updateCount=0, got %d", catRes.UpdateCount)
+	}
+	if catRes.FetchedAt == "" {
+		t.Fatal("expected non-empty fetchedAt in catalog response")
 	}
 
 	// 4. Tampered SHA-256 must be rejected
@@ -1721,7 +1729,15 @@ func TestPluginMarketplaceSourcesCatalogAndSHA256Install(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("refresh catalog got %d: %s", rr.Code, rr.Body.String())
 	}
+	catRes = struct {
+		FetchedAt   string                     `json:"fetchedAt"`
+		UpdateCount int                        `json:"updateCount"`
+		Plugins     []kernel.MarketCatalogItem `json:"plugins"`
+	}{}
 	_ = json.Unmarshal(rr.Body.Bytes(), &catRes)
+	if catRes.UpdateCount != 1 {
+		t.Fatalf("expected updateCount=1 after upstream bump, got %d", catRes.UpdateCount)
+	}
 	foundUpdate := false
 	for _, it := range catRes.Plugins {
 		if it.ID == "community.demo" {
@@ -1747,6 +1763,21 @@ func TestPluginMarketplaceSourcesCatalogAndSHA256Install(t *testing.T) {
 		t.Fatalf("expected upgraded v1.1.0 widget.html, got %d %s", rr.Code, rr.Body.String())
 	}
 
+	// Catalog updateCount returns to 0 after upgrade
+	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins/market/catalog", nil, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("post-upgrade catalog got %d: %s", rr.Code, rr.Body.String())
+	}
+	catRes = struct {
+		FetchedAt   string                     `json:"fetchedAt"`
+		UpdateCount int                        `json:"updateCount"`
+		Plugins     []kernel.MarketCatalogItem `json:"plugins"`
+	}{}
+	_ = json.Unmarshal(rr.Body.Bytes(), &catRes)
+	if catRes.UpdateCount != 0 {
+		t.Fatalf("expected updateCount=0 after upgrade, got %d", catRes.UpdateCount)
+	}
+
 	// Verify config & KV preserved after upgrade
 	rr = doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, adminCookies, "", "")
 	var pList struct {
@@ -1761,5 +1792,486 @@ func TestPluginMarketplaceSourcesCatalogAndSHA256Install(t *testing.T) {
 	rr = doJSONReq(t, h, http.MethodGet, "/api/p/community.demo/kv/saved", nil, adminCookies, "", "")
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "kv-persisted") {
 		t.Fatalf("expected KV preserved across upgrade, got %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestPluginMarketplaceUpdateCountAndChangelog(t *testing.T) {
+	_, h := newTestKernel(t, 10)
+
+	rr := doJSONReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("setup got %d: %s", rr.Code, rr.Body.String())
+	}
+	adminCookies := rr.Result().Cookies()
+
+	zipZhfd100, hashZhfd100 := makeTestPluginZip(t, "community.zhfd", "智慧房东", "1.0.0", "<!doctype html><body>1.0.0</body>")
+	zipZhfd103, hashZhfd103 := makeTestPluginZip(t, "community.zhfd", "智慧房东", "1.0.3", "<!doctype html><body>1.0.3</body>")
+	zipLegacy100, hashLegacy100 := makeTestPluginZip(t, "community.legacy", "旧版插件", "1.0.0", "<!doctype html><body>legacy</body>")
+
+	zhfdVer := "1.0.0"
+	zhfdZip := zipZhfd100
+	zhfdHash := hashZhfd100
+	zhfdNotes := "首发上线"
+	zhfdLog := []map[string]any{
+		{
+			"version": "1.0.0",
+			"date":    "2026-12-01",
+			"changes": []string{"初始版本发布"},
+		},
+	}
+
+	mockMarket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/registry.json":
+			// Use raw map payload to verify exact wire JSON compatibility (including legacy entries without changelog/releaseNotes)
+			payload := map[string]any{
+				"schemaVersion": 1,
+				"name":          "Changelog Test Market",
+				"repo":          "mock/changelog-market",
+				"updatedAt":     "2026-12-03T00:00:00Z",
+				"plugins": []map[string]any{
+					{
+						"id":              "community.zhfd",
+						"name":            "智慧房东",
+						"version":         zhfdVer,
+						"minOrbitVersion": "0.2.0",
+						"downloadPath":    "dist/zhfd.zip",
+						"sha256":          zhfdHash,
+						"sizeBytes":       len(zhfdZip),
+						"releaseNotes":    zhfdNotes,
+						"changelog":       zhfdLog,
+					},
+					{
+						"id":              "community.fallback",
+						"name":            "Fallback Notes",
+						"version":         "1.2.0",
+						"minOrbitVersion": "0.2.0",
+						"downloadPath":    "dist/legacy.zip",
+						"sha256":          hashLegacy100,
+						"changelog": []map[string]any{
+							{
+								"version": "1.2.0",
+								"date":    "2026-12-03",
+								"changes": []string{"  支持深色模式与自动刷新  ", "  "},
+							},
+						},
+					},
+					{
+						"id":           "community.legacy",
+						"name":         "旧版插件",
+						"version":      "1.0.0",
+						"downloadPath": "dist/legacy.zip",
+						"sha256":       hashLegacy100,
+						"sizeBytes":    len(zipLegacy100),
+					},
+				},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(payload)
+		case "/dist/zhfd.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(zhfdZip)
+		case "/dist/legacy.zip":
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(zipLegacy100)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockMarket.Close()
+
+	rr = doJSONReq(t, h, http.MethodPut, "/api/plugins/market/sources", map[string]any{
+		"sources": []kernel.MarketSource{
+			{
+				ID:      "mock-changelog",
+				Name:    "Changelog Mock Market",
+				Repo:    mockMarket.URL + "/registry.json",
+				Mirror:  "direct",
+				Enabled: true,
+			},
+		},
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("save sources got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	type catalogResp struct {
+		OrbitVersion string                      `json:"orbitVersion"`
+		FetchedAt    string                      `json:"fetchedAt"`
+		UpdateCount  int                         `json:"updateCount"`
+		Sources      []kernel.MarketSourceStatus `json:"sources"`
+		Plugins      []kernel.MarketCatalogItem  `json:"plugins"`
+	}
+
+	fetchCatalog := func(refresh bool) (catalogResp, []byte) {
+		t.Helper()
+		path := "/api/plugins/market/catalog"
+		if refresh {
+			path += "?refresh=1"
+		}
+		rec := doJSONReq(t, h, http.MethodGet, path, nil, adminCookies, "", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s got %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var out catalogResp
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode catalog: %v", err)
+		}
+		return out, rec.Body.Bytes()
+	}
+
+	// 1. Before install: updateCount=0, changelog/releaseNotes parsed, fallback derived, legacy omitted
+	cat, rawBody := fetchCatalog(false)
+	if cat.OrbitVersion == "" || cat.FetchedAt == "" {
+		t.Fatalf("expected orbitVersion and fetchedAt set, got %+v", cat)
+	}
+	if cat.UpdateCount != 0 {
+		t.Fatalf("expected updateCount=0 before installs, got %d", cat.UpdateCount)
+	}
+	byID := make(map[string]kernel.MarketCatalogItem, len(cat.Plugins))
+	for _, it := range cat.Plugins {
+		byID[it.ID] = it
+	}
+	if zh := byID["community.zhfd"]; zh.ReleaseNotes != "首发上线" || len(zh.Changelog) != 1 || zh.Changelog[0].Version != "1.0.0" || zh.Changelog[0].Date != "2026-12-01" || len(zh.Changelog[0].Changes) != 1 || zh.Changelog[0].Changes[0] != "初始版本发布" {
+		t.Fatalf("unexpected zhfd changelog/releaseNotes: %+v", zh)
+	}
+	if fb := byID["community.fallback"]; fb.ReleaseNotes != "支持深色模式与自动刷新" || len(fb.Changelog) != 1 || len(fb.Changelog[0].Changes) != 1 {
+		t.Fatalf("expected fallback releaseNotes derived and whitespace trimmed, got %+v", fb)
+	}
+	if lg := byID["community.legacy"]; lg.ReleaseNotes != "" || len(lg.Changelog) != 0 {
+		t.Fatalf("expected legacy entry without changelog/releaseNotes, got %+v", lg)
+	}
+	// Verify omitempty on legacy entry in raw JSON
+	var rawDecoded struct {
+		Plugins []map[string]any `json:"plugins"`
+	}
+	if err := json.Unmarshal(rawBody, &rawDecoded); err != nil {
+		t.Fatalf("decode raw catalog: %v", err)
+	}
+	for _, p := range rawDecoded.Plugins {
+		if p["id"] == "community.legacy" {
+			if _, ok := p["releaseNotes"]; ok {
+				t.Fatalf("expected legacy releaseNotes omitted, got %+v", p)
+			}
+			if _, ok := p["changelog"]; ok {
+				t.Fatalf("expected legacy changelog omitted, got %+v", p)
+			}
+		}
+	}
+
+	// 2. Install community.zhfd v1.0.0 and community.legacy v1.0.0 -> still up to date (updateCount=0)
+	for _, pid := range []string{"community.zhfd", "community.legacy"} {
+		rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+			"sourceId": "mock-changelog",
+			"pluginId": pid,
+		}, adminCookies, "", "")
+		if rr.Code != http.StatusCreated {
+			t.Fatalf("install %s got %d: %s", pid, rr.Code, rr.Body.String())
+		}
+	}
+	cat, _ = fetchCatalog(false)
+	if cat.UpdateCount != 0 {
+		t.Fatalf("expected updateCount=0 when installed versions match catalog, got %d", cat.UpdateCount)
+	}
+
+	// 3. Bump community.zhfd from 1.0.0 -> 1.0.3 with multi-version changelog -> updateCount=1 and sorted first
+	zhfdVer = "1.0.3"
+	zhfdZip = zipZhfd103
+	zhfdHash = hashZhfd103
+	zhfdNotes = "修复电量刷新与登录状态同步"
+	zhfdLog = []map[string]any{
+		{
+			"version": "1.0.3",
+			"date":    "2026-12-03",
+			"changes": []string{"修复电量自动刷新偶发失效", "优化卡片明暗主题对比度"},
+		},
+		{
+			"version": "1.0.2",
+			"date":    "2026-12-02",
+			"changes": []string{"支持自定义刷新间隔"},
+		},
+		{
+			"version": "1.0.0",
+			"date":    "2026-12-01",
+			"changes": []string{"初始版本发布"},
+		},
+	}
+
+	cat, _ = fetchCatalog(true)
+	if cat.UpdateCount != 1 {
+		t.Fatalf("expected updateCount=1 for 1.0.0 -> 1.0.3 upgrade, got %d", cat.UpdateCount)
+	}
+	if len(cat.Plugins) == 0 || cat.Plugins[0].ID != "community.zhfd" {
+		t.Fatalf("expected updatable plugin community.zhfd sorted first, got %+v", cat.Plugins)
+	}
+	top := cat.Plugins[0]
+	if !top.Installed || top.InstalledVersion != "1.0.0" || top.Version != "1.0.3" || !top.HasUpdate || !top.Compatible {
+		t.Fatalf("unexpected updatable plugin metadata: %+v", top)
+	}
+	if top.ReleaseNotes != "修复电量刷新与登录状态同步" || len(top.Changelog) != 3 {
+		t.Fatalf("unexpected updated releaseNotes/changelog: %+v", top)
+	}
+	if top.Changelog[0].Version != "1.0.3" || len(top.Changelog[0].Changes) != 2 {
+		t.Fatalf("unexpected latest changelog entry: %+v", top.Changelog[0])
+	}
+
+	// 4. Upgrade community.zhfd to 1.0.3 -> updateCount returns to 0 even from cached catalog
+	rr = doJSONReq(t, h, http.MethodPost, "/api/plugins/market/install", map[string]string{
+		"sourceId": "mock-changelog",
+		"pluginId": "community.zhfd",
+	}, adminCookies, "", "")
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("upgrade community.zhfd to 1.0.3 got %d: %s", rr.Code, rr.Body.String())
+	}
+	cat, _ = fetchCatalog(false)
+	if cat.UpdateCount != 0 {
+		t.Fatalf("expected updateCount=0 after upgrading to 1.0.3, got %d", cat.UpdateCount)
+	}
+	for _, it := range cat.Plugins {
+		if it.ID == "community.zhfd" {
+			if it.HasUpdate || it.InstalledVersion != "1.0.3" {
+				t.Fatalf("expected community.zhfd up to date at 1.0.3, got %+v", it)
+			}
+		}
+	}
+}
+
+func TestManifestDetailAndSettingsSubMenuValidation(t *testing.T) {
+	// 1. Valid widget detail normalization & settings children deduplication
+	m := plugin.Manifest{
+		ID:   "community.rich-card",
+		Name: "Rich Card",
+		Contributes: plugin.ContributesSpec{
+			Widgets: []plugin.WidgetContrib{
+				{
+					ID:             "main",
+					Label:          "Rich",
+					MinW:           260,
+					DefaultW:       360,
+					Resizable:      true,
+					DefaultVisible: true,
+					Detail: &plugin.WidgetDetailSpec{
+						Enabled: true,
+						Title:   "  Expanded Detail  ",
+						Entry:   "detail.mjs",
+						Size:    "INVALID",
+						Trigger: "UNKNOWN",
+					},
+				},
+			},
+			Settings: &plugin.SettingsContrib{
+				TabID: "  rich-settings ",
+				Label: "  Rich Settings ",
+				Icon:  "sparkles",
+				Group: " workspace ",
+				Children: []plugin.SettingsSubItem{
+					{ID: "general", Label: "常规"},
+					{ID: "general", Label: "重复项应忽略"},
+					{ID: "", Label: "无ID应忽略"},
+					{ID: "advanced", Label: "高级", SectionID: "sec-adv"},
+				},
+			},
+		},
+		External: &plugin.ExternalSpec{
+			Entry:         "widget.html",
+			SettingsEntry: "settings.html",
+		},
+	}
+	if err := plugin.ValidateManifest(&m); err != nil {
+		t.Fatalf("unexpected validation error: %v", err)
+	}
+	d := m.Contributes.Widgets[0].Detail
+	if d.Size != "lg" || d.Trigger != "both" || d.RenderMode != "esm" || d.Title != "Expanded Detail" {
+		t.Fatalf("unexpected normalized detail spec: %+v", d)
+	}
+	s := m.Contributes.Settings
+	if s.TabID != "rich-settings" || s.Group != "workspace" || len(s.Children) != 2 || s.Children[1].ID != "advanced" {
+		t.Fatalf("unexpected normalized settings spec: %+v", s)
+	}
+
+	// 2. Reject path traversal in detail.entry
+	badDetail := plugin.Manifest{
+		ID:   "community.bad-detail",
+		Name: "Bad Detail",
+		Contributes: plugin.ContributesSpec{
+			Widgets: []plugin.WidgetContrib{
+				{
+					ID:     "main",
+					Label:  "Bad",
+					Detail: &plugin.WidgetDetailSpec{Enabled: true, Entry: "../secret.html"},
+				},
+			},
+		},
+	}
+	if err := plugin.ValidateManifest(&badDetail); err == nil {
+		t.Fatalf("expected error for path traversal in detail.entry")
+	}
+
+	// 3. Reject path traversal in external.settingsEntry
+	badSettingsEntry := plugin.Manifest{
+		ID:     "community.bad-settings",
+		Name:   "Bad Settings",
+		Source: "external",
+		External: &plugin.ExternalSpec{
+			Entry:         "widget.html",
+			SettingsEntry: "../../etc/passwd",
+		},
+	}
+	if err := plugin.ValidateManifest(&badSettingsEntry); err == nil {
+		t.Fatalf("expected error for path traversal in external.settingsEntry")
+	}
+}
+
+func TestPluginSDKDetailAndBuiltinManifests(t *testing.T) {
+	_, h := newTestKernel(t, 100)
+	rrSetup := doJSONReq(t, h, http.MethodPost, "/api/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "", "")
+	if rrSetup.Code != http.StatusCreated {
+		t.Fatalf("setup got %d: %s", rrSetup.Code, rrSetup.Body.String())
+	}
+	adminCookies := rrSetup.Result().Cookies()
+
+	// 1. Check SDK CSS & JS expose detail big-card helpers and bridge methods
+	rrCSS := doJSONReq(t, h, http.MethodGet, "/api/sdk/orbit-plugin.css", nil, nil, "", "")
+	if rrCSS.Code != http.StatusOK {
+		t.Fatalf("sdk css got %d", rrCSS.Code)
+	}
+	cssBody := rrCSS.Body.String()
+	for _, needle := range []string{".orbit-detail-only", ".orbit-card-only", `data-detail-click="true"`} {
+		if !strings.Contains(cssBody, needle) {
+			t.Fatalf("sdk css missing %q", needle)
+		}
+	}
+
+	rrJS := doJSONReq(t, h, http.MethodGet, "/api/sdk/orbit-plugin.js", nil, nil, "", "")
+	if rrJS.Code != http.StatusOK {
+		t.Fatalf("sdk js got %d", rrJS.Code)
+	}
+	jsBody := rrJS.Body.String()
+	for _, needle := range []string{"openDetail", "closeDetail", "configureDetail", "onKvChange", "orbit:detail:open", "orbit:detail:close"} {
+		if !strings.Contains(jsBody, needle) {
+			t.Fatalf("sdk js missing %q", needle)
+		}
+	}
+
+	// 2. Install external plugin declaring detail & 2-level settings children, verify /api/plugins returns them intact
+	installBody := map[string]any{
+		"manifest": map[string]any{
+			"id":             "community.detail-demo",
+			"name":           "详情演示",
+			"version":        "1.0.0",
+			"description":    "支持大卡片与二级设置菜单",
+			"icon":           "sparkles",
+			"tier":           "community",
+			"defaultEnabled": true,
+			"access": map[string]any{
+				"minRole":     "user",
+				"allowPublic": false,
+				"guest":       map[string]any{"mode": "hidden"},
+				"permissions": []string{"kv"},
+			},
+			"contributes": map[string]any{
+				"widgets": []map[string]any{
+					{
+						"id":             "main",
+						"label":          "演示",
+						"minW":           260,
+						"defaultW":       360,
+						"resizable":      true,
+						"defaultVisible": true,
+						"detail": map[string]any{
+							"enabled":  true,
+							"title":    "演示大卡片",
+							"subtitle": "更多详细信息",
+							"entry":    "detail.html",
+							"size":     "xl",
+							"trigger":  "both",
+						},
+					},
+				},
+				"settings": map[string]any{
+					"tabId": "detail-demo",
+					"label": "演示扩展",
+					"icon":  "sparkles",
+					"children": []map[string]any{
+						{"id": "basic", "label": "基础设置"},
+						{"id": "rules", "label": "规则管理"},
+					},
+				},
+			},
+			"external": map[string]any{
+				"entry":         "widget.html",
+				"renderMode":    "iframe",
+				"settingsEntry": "settings.html",
+			},
+		},
+		"files": map[string]string{
+			"widget.html":   "<!doctype html><body>card</body>",
+			"detail.html":   "<!doctype html><body>detail</body>",
+			"settings.html": "<!doctype html><body>settings</body>",
+		},
+	}
+	rrInst := doJSONReq(t, h, http.MethodPost, "/api/plugins/external/install", installBody, adminCookies, "", "")
+	if rrInst.Code != http.StatusCreated {
+		t.Fatalf("install detail-demo got %d: %s", rrInst.Code, rrInst.Body.String())
+	}
+
+	rrList := doJSONReq(t, h, http.MethodGet, "/api/plugins", nil, adminCookies, "", "")
+	if rrList.Code != http.StatusOK {
+		t.Fatalf("list plugins got %d", rrList.Code)
+	}
+	var listResp struct {
+		Plugins []plugin.PluginStateRecord `json:"plugins"`
+	}
+	if err := json.Unmarshal(rrList.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode plugins: %v", err)
+	}
+
+	foundMonitor := false
+	foundSearch := false
+	foundDemo := false
+	for _, rec := range listResp.Plugins {
+		switch rec.Manifest.ID {
+		case "orbit.monitor":
+			foundMonitor = true
+			if len(rec.Manifest.Contributes.Widgets) == 0 || rec.Manifest.Contributes.Widgets[0].Detail == nil || !rec.Manifest.Contributes.Widgets[0].Detail.Enabled {
+				t.Fatalf("expected orbit.monitor widget detail enabled, got %+v", rec.Manifest.Contributes.Widgets)
+			}
+			if rec.Manifest.Contributes.Settings == nil || rec.Manifest.Contributes.Settings.Group != "system" {
+				t.Fatalf("expected orbit.monitor settings group=system, got %+v", rec.Manifest.Contributes.Settings)
+			}
+		case "orbit.search":
+			foundSearch = true
+			if rec.Manifest.Contributes.Settings == nil || rec.Manifest.Contributes.Settings.Group != "workspace" {
+				t.Fatalf("expected orbit.search settings group=workspace, got %+v", rec.Manifest.Contributes.Settings)
+			}
+		case "community.detail-demo":
+			foundDemo = true
+			d := rec.Manifest.Contributes.Widgets[0].Detail
+			if d == nil || !d.Enabled || d.Entry != "detail.html" || d.Size != "xl" {
+				t.Fatalf("unexpected detail-demo detail spec: %+v", d)
+			}
+			st := rec.Manifest.Contributes.Settings
+			if st == nil || len(st.Children) != 2 || st.Children[0].ID != "basic" {
+				t.Fatalf("unexpected detail-demo settings children: %+v", st)
+			}
+		}
+	}
+	if !foundMonitor || !foundSearch || !foundDemo {
+		t.Fatalf("missing expected plugins: monitor=%v search=%v demo=%v", foundMonitor, foundSearch, foundDemo)
+	}
+
+	// 3. Verify default settings use Bing daily wallpaper
+	var defaultSettings map[string]any
+	if err := json.Unmarshal([]byte(db.DefaultSettingsJSON), &defaultSettings); err != nil {
+		t.Fatalf("unmarshal DefaultSettingsJSON: %v", err)
+	}
+	if defaultSettings["wallpaperMode"] != "bing" || defaultSettings["bingAuto"] != true {
+		t.Fatalf("expected default wallpaperMode=bing & bingAuto=true, got mode=%v auto=%v", defaultSettings["wallpaperMode"], defaultSettings["bingAuto"])
 	}
 }
